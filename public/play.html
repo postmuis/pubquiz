@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Aanschuiven — KroegQuiz</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/skinnama.css" />
+</head>
+<body>
+  <div class="player-container">
+    <!-- Top bar shown once joined -->
+    <div id="playerTopbar" class="player-topbar hidden">
+      <span id="topPlayerName">🍺 Team</span>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span id="topJokerStatus" title="Joker beschikbaar" style="font-size:0.9rem;">🃏</span>
+        <span id="topPlayerScore" class="mono" style="color:var(--brass);">0 pt</span>
+      </div>
+    </div>
+
+    <!-- 1. Join Screen -->
+    <section id="viewJoin" class="card" style="margin:auto 0;">
+      <div style="text-align:center; margin-bottom:18px;">
+        <div class="badge" style="margin-bottom:8px;">🍻 KroegQuiz</div>
+        <h2 style="font-size:1.75rem;">Schuif aan de Bar</h2>
+        <p style="color:var(--text-muted); font-size:0.95rem; margin-top:4px;">
+          Vul de tafelcode in en kies jullie teamnaam & embleem.
+        </p>
+      </div>
+
+      <div id="joinError" class="error-msg hidden" style="margin-bottom:14px;"></div>
+
+      <form id="joinForm">
+        <div class="form-group">
+          <label class="form-label" for="joinPin">Tafelcode</label>
+          <input
+            id="joinPin"
+            class="input mono"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="123456"
+            style="font-size:1.45rem; font-weight:800; text-align:center; letter-spacing:0.16em;"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="joinName">Team- of spelersnaam</label>
+          <input
+            id="joinName"
+            class="input"
+            type="text"
+            maxlength="24"
+            placeholder="Bijv. De Bitterballen"
+            style="font-size:1.05rem;"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Kies jullie kroeg-embleem</label>
+          <div id="avatarPicker" class="avatar-picker"></div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%; margin-top:6px;">
+          Schuif aan!
+        </button>
+      </form>
+    </section>
+
+    <!-- 2. Waiting Lobby -->
+    <section id="viewWait" class="status-screen hidden">
+      <div id="waitAvatar" style="font-size:3.2rem;">🍺</div>
+      <h2>Jullie zitten aan de bar!</h2>
+      <p id="waitQuizTitle" style="color:var(--brass); font-weight:700;"></p>
+      <p id="waitHint" style="color:var(--text-muted);">Houd het grote krijtbord in de gaten — de quizmaster opent zo de volgende vraag.</p>
+    </section>
+
+    <!-- 3. Question Answer Screen -->
+    <section id="viewAnswer" class="hidden" style="display:flex; flex-direction:column; flex:1;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span id="pQuestionCategory" class="badge" style="font-size:0.75rem;">Algemeen</span>
+        <span id="pTimerText" class="mono" style="font-weight:800; color:var(--brass);">20s</span>
+      </div>
+      <div class="progress-track" style="margin-bottom:14px;">
+        <div id="pProgressBar" class="progress-fill" style="width:100%;"></div>
+      </div>
+      <div id="pQuestionText" class="serif" style="font-size:1.25rem; font-weight:800; margin-bottom:14px; text-align:center;"></div>
+
+      <button id="btnJokerToggle" type="button" class="joker-toggle hidden">
+        <span>🃏 Speel Joker (2× punten)</span>
+        <span id="jokerToggleState" class="mono" style="font-size:0.85rem; color:var(--brass);">UIT</span>
+      </button>
+
+      <div id="pAnswersGrid" class="player-answers-grid"></div>
+    </section>
+
+    <!-- 4. Locked-in Screen -->
+    <section id="viewLocked" class="status-screen hidden">
+      <div style="font-size:3rem;">🍻</div>
+      <h2>Bierviltje ingeleverd!</h2>
+      <p id="lockedSubtext" style="color:var(--text-muted);">Even wachten op de andere tafels...</p>
+    </section>
+
+    <!-- 5. Reveal Result Screen -->
+    <section id="viewResult" class="status-screen hidden">
+      <div id="resIcon" style="font-size:3.5rem;">🎉</div>
+      <h2 id="resTitle">Goed!</h2>
+      <div id="resPoints" class="mono" style="font-size:1.55rem; font-weight:800; color:var(--brass);">+850 pt</div>
+      <p id="resCorrectAnswer" style="color:var(--text-muted);"></p>
+      <div id="resRank" class="badge" style="margin-top:8px; font-size:0.9rem;"></div>
+    </section>
+
+    <!-- 6. Final Podium Screen -->
+    <section id="viewPlayerPodium" class="status-screen hidden">
+      <div id="podiumMedal" style="font-size:4rem;">🏆</div>
+      <h2 id="podiumRankText">Jullie zijn 1e geworden!</h2>
+      <div id="podiumFinalScore" class="mono" style="font-size:1.55rem; font-weight:800; color:var(--brass);"></div>
+      <a href="/play" class="btn btn-primary" style="margin-top:16px;">Nieuwe pubquiz joinen</a>
+    </section>
+
+    <!-- 7. Disconnected / Closed Screen -->
+    <section id="viewClosed" class="status-screen hidden">
+      <div style="font-size:3rem;">👋</div>
+      <h2>De kroeg is gesloten</h2>
+      <p id="closedReason" style="color:var(--text-muted);"></p>
+      <a href="/play" class="btn btn-primary" style="margin-top:12px;">Opnieuw aanschuiven</a>
+    </section>
+    <!-- 8. SkinnamaDrink View -->
+    <section id="viewSkinnama" class="hidden" style="flex:1;"></section>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/skinnamaUI.js"></script>
+  <script src="/js/play.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+services:
+  kroegquiz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kroegquiz:latest
+    container_name: kroegquiz
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - TZ=Europe/Amsterdam
+      # Optioneel: stel hier het vaste IP of .local adres van je Raspberry Pi in voor de QR-code
+      # Bijvoorbeeld: PUBLIC_URL=http://192.168.178.50:3000 of http://raspberrypi.local:3000
+      # - PUBLIC_URL=http://raspberrypi.local:3000
+    volumes:
+      # SQLite database (data/pubquiz.db) blijft bewaard op je Raspberry Pi
+      - ./data:/app/data

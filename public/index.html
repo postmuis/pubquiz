@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KroegQuiz — Live Pubquiz aan de Bar</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="hero">
+      <div class="hero-emblem">🍻</div>
+      <div class="badge">Live aan de Bar • Met Joker-inzet</div>
+      <h1>KroegQuiz</h1>
+      <p>De gezelligste pubquiz op het grote krijtbord. Stel je eigen rondes samen, kies je team-embleem en zet op het juiste moment je Joker in voor dubbele punten.</p>
+    </div>
+
+    <div class="role-grid">
+      <div class="card role-card">
+        <div>
+          <h2>🎙️ Quizmaster (Host)</h2>
+          <p>Kies een pubquiz uit je SQLite-database, kies Huiskamer- of Kroeg-modus en open direct een tafel met QR-code.</p>
+        </div>
+        <a href="/host" class="btn btn-primary btn-lg">Open Quizmaster Desk</a>
+      </div>
+
+      <div class="card role-card">
+        <div>
+          <h2>📱 Schuif aan als Team</h2>
+          <p>Heb je een 6-cijferige tafelcode van de quizmaster? Vul hem in, kies jullie kroeg-embleem en speel direct mee.</p>
+        </div>
+        <form id="quickJoinForm" style="display:flex; gap:10px; flex-wrap:wrap;">
+          <input
+            id="pinInput"
+            class="input mono"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="Tafelcode"
+            style="flex:1; min-width:150px; font-size:1.15rem; font-weight:800; letter-spacing:0.14em; text-align:center;"
+            required
+          />
+          <button type="submit" class="btn btn-accent btn-lg">Aanschuiven</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('quickJoinForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pin = document.getElementById('pinInput').value.trim();
+      if (pin) {
+        window.location.href = `/play?pin=${encodeURIComponent(pin)}`;
+      }
+    });
+  </script>
+</body>
+</html>

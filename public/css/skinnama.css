@@ -1,0 +1,325 @@
+/* SkinnamaDrink Material 3 Theme & Components */
+:root {
+  --sk-aggression: #b71c1c;
+  --sk-aggression-dark: #7f0000;
+  --sk-politics: #0d47a1;
+  --sk-politics-dark: #002171;
+  --sk-strategy: #00695c;
+  --sk-strategy-dark: #003d33;
+  --sk-chaos: #4a148c;
+  --sk-chaos-dark: #2a0854;
+  --sk-gold: #e5a93b;
+  --sk-gold-dark: #b27b16;
+}
+
+.sk-shell {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Status bar at top of SkinnamaDrink */
+.sk-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #1b1714;
+  border: 1px solid rgba(229, 169, 59, 0.3);
+}
+
+.sk-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.sk-pill-gold { background: rgba(229, 169, 59, 0.2); color: var(--sk-gold); border: 1px solid rgba(229, 169, 59, 0.45); }
+.sk-pill-red { background: rgba(183, 28, 28, 0.28); color: #ff8a80; border: 1px solid rgba(183, 28, 28, 0.6); }
+.sk-pill-blue { background: rgba(13, 71, 161, 0.28); color: #82b1ff; border: 1px solid rgba(13, 71, 161, 0.6); }
+.sk-pill-jade { background: rgba(0, 105, 92, 0.3); color: #80cbc4; border: 1px solid rgba(0, 105, 92, 0.65); }
+.sk-pill-purple { background: rgba(74, 20, 140, 0.35); color: #ea80fc; border: 1px solid rgba(156, 39, 176, 0.6); }
+
+/* Hero Banner */
+.sk-hero {
+  border-radius: 18px;
+  padding: 26px 22px;
+  text-align: center;
+  color: #fff;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  position: relative;
+  overflow: hidden;
+}
+
+.sk-hero-AGGRESSION { background: linear-gradient(135deg, var(--sk-aggression), var(--sk-aggression-dark)); }
+.sk-hero-POLITICS { background: linear-gradient(135deg, var(--sk-politics), var(--sk-politics-dark)); }
+.sk-hero-STRATEGY { background: linear-gradient(135deg, var(--sk-strategy), var(--sk-strategy-dark)); }
+.sk-hero-CHAOS { background: linear-gradient(135deg, var(--sk-chaos), var(--sk-chaos-dark)); }
+.sk-hero-GENERAL {
+  background: linear-gradient(135deg, #3b2a12, #1f170c);
+  border: 2px solid var(--sk-gold);
+}
+
+.sk-hero-icon {
+  font-size: 2.6rem;
+  margin-bottom: 6px;
+}
+
+.sk-hero h2 {
+  font-size: clamp(1.5rem, 3.2vw, 2.15rem);
+  margin-bottom: 6px;
+}
+
+.sk-hero p {
+  opacity: 0.92;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+/* Primary M3 Action Buttons */
+.sk-btn {
+  width: 100%;
+  padding: 15px 20px;
+  border-radius: 12px;
+  border: none;
+  font-weight: 800;
+  font-size: 1.02rem;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.sk-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.sk-btn:active:not(:disabled) { transform: scale(0.98); }
+.sk-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.sk-btn-AGGRESSION { background: var(--sk-aggression); }
+.sk-btn-POLITICS { background: var(--sk-politics); }
+.sk-btn-STRATEGY { background: var(--sk-strategy); }
+.sk-btn-CHAOS { background: var(--sk-chaos); }
+.sk-btn-GENERAL { background: var(--sk-gold); color: #1a1308; }
+
+/* Event Choice Screen (2 Contrasting Cards) */
+.sk-draft-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.sk-draft-card {
+  border-radius: 18px;
+  padding: 24px 20px;
+  text-align: left;
+  color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 210px;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.4);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sk-draft-card:hover:not(:disabled) {
+  transform: translateY(-4px);
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.55);
+}
+
+.sk-draft-card:disabled {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.sk-draft-AGGRESSION { background: linear-gradient(155deg, var(--sk-aggression), var(--sk-aggression-dark)); }
+.sk-draft-POLITICS { background: linear-gradient(155deg, var(--sk-politics), var(--sk-politics-dark)); }
+.sk-draft-STRATEGY { background: linear-gradient(155deg, var(--sk-strategy), var(--sk-strategy-dark)); }
+.sk-draft-CHAOS { background: linear-gradient(155deg, var(--sk-chaos), var(--sk-chaos-dark)); }
+
+.sk-draft-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sk-subbadge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.sk-subbadge-special {
+  background: var(--sk-chaos);
+  border-color: #ea80fc;
+  color: #f3e5f5;
+}
+
+/* Player Selection Grid */
+.sk-player-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+  gap: 10px;
+}
+
+.sk-player-btn {
+  background: #221d18;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 14px 12px;
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+.sk-player-btn:hover:not(:disabled) {
+  border-color: var(--sk-gold);
+  background: #2c251f;
+}
+
+.sk-player-btn.selected {
+  border-color: var(--sk-gold);
+  background: rgba(229, 169, 59, 0.2);
+}
+
+.sk-player-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Playing Card */
+.sk-card-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.sk-card-img {
+  width: 150px;
+  height: auto;
+  border-radius: 12px;
+  background: #fff;
+  padding: 4px;
+  border: 3px solid var(--sk-chaos);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+.sk-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 8px;
+}
+
+.sk-rank-btn {
+  padding: 12px 6px;
+  border-radius: 10px;
+  background: #241e2e;
+  border: 1px solid rgba(234, 128, 252, 0.35);
+  color: #fff;
+  font-weight: 800;
+  cursor: pointer;
+}
+.sk-rank-btn:hover { background: var(--sk-chaos); }
+
+/* Time Bomb animation */
+.sk-bomb-pulse {
+  font-size: 4.5rem;
+  display: inline-block;
+  animation: skBombBeat 0.55s infinite alternate;
+}
+
+@keyframes skBombBeat {
+  from { transform: scale(1); filter: drop-shadow(0 0 8px rgba(255, 82, 82, 0.4)); }
+  to { transform: scale(1.18); filter: drop-shadow(0 0 24px rgba(255, 82, 82, 0.9)); }
+}
+
+/* De Skinnamarink Courant (Newspaper Recap) */
+.sk-courant {
+  background: #f4ead5;
+  color: #1c1610;
+  border-radius: 14px;
+  padding: 26px 22px;
+  border: 3px double #3e2f1c;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.sk-courant-masthead {
+  text-align: center;
+  border-bottom: 3px double #3e2f1c;
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+}
+
+.sk-courant-masthead h2 {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.6rem, 3.5vw, 2.3rem);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #1c1610;
+}
+
+.sk-courant-extra {
+  background: var(--sk-aggression);
+  color: #fff;
+  padding: 12px 16px;
+  border-radius: 10px;
+  text-align: center;
+  margin-bottom: 18px;
+  font-weight: 800;
+}
+
+.sk-courant-archetype {
+  text-align: center;
+  padding: 18px;
+  background: rgba(62, 47, 28, 0.08);
+  border: 1px dashed #6b5335;
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+
+.sk-courant-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.sk-courant-stat {
+  background: rgba(62, 47, 28, 0.07);
+  padding: 10px;
+  border-radius: 8px;
+  text-align: center;
+}
