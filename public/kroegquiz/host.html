@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Quizmaster Desk — KroegQuiz</title>
   <link rel="stylesheet" href="/css/style.css" />
-  <link rel="stylesheet" href="/css/skinnama.css" />
 </head>
 <body>
   <div class="container">
     <div class="topbar">
       <a href="/" class="brand">🍻 KroegQuiz <span class="brand-sub">Quizmaster</span></a>
-      <div id="topbarActions">
-        <button id="btnRefreshQuizzes" class="btn btn-secondary">🔄 Vernieuwen</button>
+      <div id="topbarActions" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <a href="/" class="btn btn-secondary btn-sm">🎲 Spellendoos</a>
+        <button id="btnRefreshQuizzes" class="btn btn-secondary btn-sm">🔄 Vernieuwen</button>
       </div>
     </div>
 
-    <!-- 1. Host Setup: Step 1 Screen Mode + Step 2 Game Mode & Categories -->
+    <!-- 1. Host Setup: Step 1 Screen Mode + Step 2 Quiz Mode & Categories -->
     <section id="viewLibrary">
       <!-- Step 1: Huiskamer vs Kroeg -->
       <div class="card mode-selector-card">
@@ -60,13 +60,13 @@
         </div>
       </div>
 
-      <!-- Step 2: Game Mode & Categories -->
+      <!-- Step 2: Quiz Mode & Categories -->
       <div class="card">
         <div class="step-heading">
           <span class="step-num">2</span>
-          <h3 style="font-size:1.25rem;">Kies een Game Mode</h3>
+          <h3 style="font-size:1.25rem;">Kies een Quiz-modus & Categorieën</h3>
         </div>
-        <p style="font-size:0.9rem; color:var(--text-muted); margin-left:38px;">Selecteer het speltype en kies de categorieën uit de database.</p>
+        <p style="font-size:0.9rem; color:var(--text-muted); margin-left:38px;">Selecteer de spelvariant en kies de categorieën uit de database.</p>
 
         <div id="libraryError" class="error-msg hidden" style="margin-top:14px;"></div>
 
@@ -88,17 +88,9 @@
             <div class="mode-option-title" style="margin:0;">🔥 Strafpunten</div>
             <div class="mode-option-desc">Geen genade: een fout antwoord kost 250 punten (of 500 met Joker). Alleen voor echte kenners.</div>
           </button>
-
-          <button type="button" class="gamemode-card" data-gamemode="skinnamadrink">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <span class="mode-option-title" style="margin:0;">👑 SkinnamaDrink</span>
-              <span class="badge" style="font-size:0.7rem; padding:3px 9px; background:rgba(183,28,28,0.28); border-color:#b71c1c; color:#ff8a80;">Partyspel</span>
-            </div>
-            <div class="mode-option-desc">Koninklijk drank- en partyspel met 4-event bewind, minigames, allianties, opstanden & De Courant (min. 3 spelers).</div>
-          </button>
         </div>
 
-        <div id="pubquizConfigPanel" style="margin-top:24px;">
+        <div style="margin-top:24px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <div>
               <h4 style="font-size:1.05rem;">Categorieën kiezen</h4>
@@ -113,26 +105,8 @@
           <div id="categoryChips" class="category-chips"></div>
         </div>
 
-        <div id="skinnamaConfigPanel" class="hidden" style="margin-top:24px;">
-          <h4 style="font-size:1.05rem; margin-bottom:10px;">👑 Taverne-opties (SkinnamaDrink)</h4>
-          <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
-            <div style="min-width:200px;">
-              <label class="form-label" for="skinnamaIntensity">Slokkenintensiteit</label>
-              <select id="skinnamaIntensity" class="select">
-                <option value="light">Rustig (-1 slok)</option>
-                <option value="normal" selected>Normaal (standaard)</option>
-                <option value="heavy">Zwaar (+1 slok)</option>
-              </select>
-            </div>
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; margin-top:18px;">
-              <input id="skinnamaRandomOrder" type="checkbox" checked />
-              Willekeurige Skinnamarink-volgorde
-            </label>
-          </div>
-        </div>
-
         <div class="launch-bar">
-          <div id="questionCountWrap" style="min-width:200px;">
+          <div style="min-width:200px;">
             <label class="form-label" for="questionCountSelect">Aantal vragen</label>
             <select id="questionCountSelect" class="select">
               <option value="5">5 vragen</option>
@@ -143,7 +117,7 @@
             </select>
           </div>
           <button type="button" id="btnOpenTable" class="btn btn-primary btn-lg">
-            🎙️ Open Tafel
+            🎙️ Open Quiz-tafel
           </button>
         </div>
       </div>
@@ -154,7 +128,10 @@
       <div class="lobby-layout">
         <div class="card pin-box">
           <div style="font-size:0.85rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; letter-spacing:0.08em;">Tafelcode</div>
-          <div id="lobbyPin" class="pin-code">000000</div>
+          <div style="display:flex; align-items:center; justify-content:center; gap:10px;">
+            <div id="lobbyPin" class="pin-code">000000</div>
+            <button id="btnCopyPin" type="button" class="btn btn-secondary btn-sm" title="Kopieer tafelcode" aria-label="Kopieer tafelcode">📋</button>
+          </div>
           <div class="qr-wrapper">
             <img id="lobbyQr" alt="QR Code om aan te schuiven" />
           </div>
@@ -164,7 +141,7 @@
           </p>
           <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
             <button id="btnStartGame" class="btn btn-primary btn-lg">Open de Eerste Ronde!</button>
-            <button id="btnLeaveLobby" class="btn btn-secondary btn-sm">Terug naar quizzen</button>
+            <button id="btnLeaveLobby" class="btn btn-secondary btn-sm">Terug naar instellingen</button>
           </div>
         </div>
 
@@ -188,7 +165,7 @@
       </div>
     </section>
 
-    <!-- 4. Active Question & Reveal View -->
+    <!-- 3. Active Question & Reveal View -->
     <section id="viewQuestion" class="hidden">
       <div class="question-header">
         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
@@ -222,7 +199,7 @@
       <div id="qOptionsGrid" class="answers-grid"></div>
     </section>
 
-    <!-- 5. Leaderboard View -->
+    <!-- 4. Leaderboard View -->
     <section id="viewLeaderboard" class="hidden">
       <div class="card" style="text-align:center;">
         <div class="badge" style="margin-bottom:10px;">Krijtbord Tussenstand</div>
@@ -235,7 +212,7 @@
       </div>
     </section>
 
-    <!-- 6. Final Podium View -->
+    <!-- 5. Final Podium View -->
     <section id="viewPodium" class="hidden">
       <div class="card" style="text-align:center;">
         <div class="badge">🏆 De Wisselbeker & Bitterballen</div>
@@ -244,16 +221,14 @@
         <h3 style="margin:24px 0 12px;">Volledige eindstand</h3>
         <div id="podiumFullList" class="leaderboard-list"></div>
         <div style="margin-top:28px; display:flex; justify-content:center; gap:12px; flex-wrap:wrap;">
-          <button id="btnBackToLibrary" class="btn btn-primary btn-lg">Terug naar quizzen</button>
+          <button id="btnBackToLibrary" class="btn btn-primary btn-lg">Nieuwe quiz starten</button>
+          <a href="/" class="btn btn-secondary btn-lg">🎲 Naar Spellendoos</a>
         </div>
       </div>
     </section>
-    <!-- 6. SkinnamaDrink View -->
-    <section id="viewSkinnama" class="hidden"></section>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/js/skinnamaUI.js"></script>
-  <script src="/js/host.js"></script>
+  <script src="/js/kroegquizHost.js"></script>
 </body>
 </html>

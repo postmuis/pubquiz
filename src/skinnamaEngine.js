@@ -78,7 +78,7 @@ const EVENT_CATALOG = {
   PAYBACK: {
     key: 'PAYBACK',
     category: 'AGGRESSION',
-    title: 'Payback (Bloedwraak)',
+    title: 'Wraak',
     badge: 'Wraak',
     icon: '⚡',
     summary: 'Eis vergelding (1× of 2×) van iemand die jou eerder slokken gaf!'
@@ -86,7 +86,7 @@ const EVENT_CATALOG = {
   ELIMINATION: {
     key: 'ELIMINATION',
     category: 'AGGRESSION',
-    title: 'De Eliminatie (Kroonroof)',
+    title: 'Eliminatie',
     badge: 'Speciaal',
     special: true,
     icon: '👑',
@@ -113,7 +113,7 @@ const EVENT_CATALOG = {
   COWBOY: {
     key: 'COWBOY',
     category: 'POLITICS',
-    title: 'Cowboy (Het Referendum)',
+    title: 'Cowboy',
     badge: 'Groepsstem',
     icon: '🤠',
     summary: '3, 2, 1... PANG! Iedereen richt vingerpistolen op 2 spelers. Meeste pistolen drinkt!'
@@ -190,12 +190,14 @@ const INTENSITY_MOD = {
 };
 
 class SkinnamaEngine {
-  constructor({ players, randomOrder = true, intensity = 'normal', onStateChange }) {
+  constructor({ players, screenMode = 'livingroom', randomOrder = true, intensity = 'normal', onStateChange }) {
+    this.screenMode = screenMode === 'pub' ? 'pub' : 'livingroom';
     this.players = players.map((p) => ({
       id: p.id,
       name: p.name,
       avatar: p.avatar || '🍺',
       isHostPlayer: Boolean(p.isHostPlayer),
+      isBot: Boolean(p.isBot),
       socketId: p.socketId
     }));
 
@@ -239,6 +241,7 @@ class SkinnamaEngine {
 
     // Current round state
     this.phase = 'throne_intro';
+    this.chosenDraftKey = null;
     this.eventStep = 0; // 0, 1, 2, 3 (+4 if Mandate Extension won)
     this.maxEventsThisRound = 4;
     this.draftOptions = [];
@@ -249,6 +252,9 @@ class SkinnamaEngine {
     this.recapData = null;
     this.taxData = null;
     this.bombTimer = null;
+    this.revealTimer = null;
+    this.revealState = null;
+    this.revealSeq = 0;
 
     this.roundStats = this.createFreshRoundStats();
     this.startMonarchTurn(0);
@@ -277,6 +283,63 @@ class SkinnamaEngine {
       clearTimeout(this.bombTimer);
       this.bombTimer = null;
     }
+    if (this.revealTimer) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = null;
+    }
+    this.revealState = null;
+  }
+
+  scheduleReveal({ kind, suspenseTitle, suspenseSubtitle, payload, delayMs = 750, durationMs = 1500, onFinish }) {
+    if (this.revealTimer) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = null;
+    }
+    const id = ++this.revealSeq;
+    this.revealState = {
+      id,
+      kind,
+      stage: 'suspense',
+      suspenseTitle: suspenseTitle || 'Even geduld...',
+      suspenseSubtitle: suspenseSubtitle || 'Kijk op het grote scherm!',
+      payload
+    };
+
+    this.revealTimer = setTimeout(() => {
+      if (!this.revealState || this.revealState.id !== id) return;
+      if (durationMs <= 0) {
+        this.revealTimer = null;
+        this.revealState = null;
+        if (onFinish) onFinish();
+        if (this.onStateChange) this.onStateChange();
+        return;
+      }
+
+      this.revealState = {
+        ...this.revealState,
+        stage: 'animating'
+      };
+      if (this.onStateChange) this.onStateChange();
+
+      this.revealTimer = setTimeout(() => {
+        if (!this.revealState || this.revealState.id !== id) return;
+        this.revealTimer = null;
+        this.revealState = null;
+        if (onFinish) onFinish();
+        if (this.onStateChange) this.onStateChange();
+      }, durationMs);
+    }, delayMs);
+  }
+
+  schedulePlotAlert({ alertType, suspenseTitle, suspenseSubtitle, badge, headline, sub }) {
+    this.scheduleReveal({
+      kind: 'PLOT_ALERT',
+      suspenseTitle,
+      suspenseSubtitle,
+      payload: { alertType, badge, headline, sub },
+      delayMs: 360,
+      durationMs: 880
+    });
   }
 
   getPlayer(id) {
@@ -378,11 +441,15 @@ class SkinnamaEngine {
       const cur = maxByGiver.get(ev.giverId) || 0;
       if (ev.amount > cur) maxByGiver.set(ev.giverId, ev.amount);
     });
-    return Array.from(maxByGiver.entries()).map(([playerId, maxSip]) => ({
-      playerId,
-      name: this.getPlayer(playerId)?.name || 'Speler',
-      maxSip
-    }));
+    return Array.from(maxByGiver.entries()).map(([playerId, maxSip]) => {
+      const p = this.getPlayer(playerId);
+      return {
+        playerId,
+        name: p?.name || 'Speler',
+        avatar: p?.avatar || '🍺',
+        maxSip
+      };
+    });
   }
 
   getPaybackDebtCandidates(monarchId) {
@@ -514,16 +581,34 @@ class SkinnamaEngine {
       const candidates = GROUP_MINIGAMES.filter((m) => m !== this.lastGroupMinigame);
       const chosen = candidates[Math.floor(Math.random() * candidates.length)];
       this.lastGroupMinigame = chosen;
-      this.launchEvent(chosen);
+      const meta = EVENT_CATALOG[chosen];
+      this.scheduleReveal({
+        kind: 'MINIGAME_INTRO',
+        suspenseTitle: '🎲 GROEPS-MINIGAME!',
+        suspenseSubtitle: 'Iedereen aan tafel doet mee — pak je telefoon erbij!',
+        payload: {
+          key: chosen,
+          icon: meta.icon,
+          title: meta.title,
+          summary: meta.summary
+        },
+        delayMs: 420,
+        durationMs: 880,
+        onFinish: () => {
+          this.launchEvent(chosen);
+        }
+      });
       return;
     }
 
     // Steps 0, 2, 3 (and bonus step 4) show the 2-card choice screen
     this.draftOptions = this.buildDraftForStep(this.eventStep);
+    this.chosenDraftKey = null;
     this.phase = 'event_choice';
   }
 
   launchEvent(eventKey) {
+    this.chosenDraftKey = null;
     const meta = EVENT_CATALOG[eventKey];
     if (!meta) return;
 
@@ -539,7 +624,15 @@ class SkinnamaEngine {
     switch (eventKey) {
       case 'DISTRIBUTE': {
         const sips = this.scaleSips(2 + Math.floor(Math.random() * 3)); // 2..4
-        this.currentEvent = { ...base, baseSips: sips };
+        this.currentEvent = {
+          ...base,
+          baseSips: sips,
+          stage: 'pick_target', // pick_target -> resolved
+          draftTargetId: null,
+          selectedTargetId: null,
+          selectedTargetName: null,
+          effectiveSips: null
+        };
         break;
       }
       case 'MOST_LIKELY': {
@@ -547,7 +640,12 @@ class SkinnamaEngine {
         this.currentEvent = {
           ...base,
           prompt: prompt?.text || 'Wie is het meest waarschijnlijk om vanavond als laatste naar huis te gaan?',
-          baseSips: this.scaleSips(2)
+          baseSips: this.scaleSips(2),
+          stage: 'pick_target',
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -555,19 +653,35 @@ class SkinnamaEngine {
         this.currentEvent = {
           ...base,
           baseSips: this.scaleSips(3),
-          stage: 'pick_duelists',
-          duelists: []
+          stage: 'pick_duelists', // pick_duelists -> choosing -> resolved
+          duelists: [],
+          moves: {}, // playerId -> 'ROCK' | 'PAPER' | 'SCISSORS'
+          result: null // { isTie, winnerId, loserId, moves, calloutMain, calloutSub }
         };
         break;
       }
       case 'LOSER': {
-        this.currentEvent = { ...base };
+        this.currentEvent = {
+          ...base,
+          stage: 'pick_target',
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
+        };
         break;
       }
       case 'PAYBACK': {
+        const candidates = this.getPaybackCandidates(this.activeMonarchId);
         this.currentEvent = {
           ...base,
-          candidates: this.getPaybackCandidates(this.activeMonarchId)
+          candidates,
+          stage: 'pick_target', // pick_target -> resolved
+          draftTargetId: candidates[0]?.playerId || null,
+          draftMultiplier: 1,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -577,15 +691,24 @@ class SkinnamaEngine {
           ...base,
           prompt: prompt?.text || 'Speel een Best-of-3 Steen, Papier, Schaar om de kroon!',
           eligibleTargetIds: this.getFutureMonarchIds(),
-          stage: 'pick_target',
-          targetId: null
+          stage: 'pick_target', // pick_target -> pick_winner -> resolved
+          draftTargetId: null,
+          targetId: null,
+          monarchWon: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
       case 'ALLIANCE': {
         this.currentEvent = {
           ...base,
-          eligibleTargetIds: this.getFutureMonarchIds()
+          eligibleTargetIds: this.getFutureMonarchIds(),
+          stage: 'pick_target',
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -593,14 +716,24 @@ class SkinnamaEngine {
         const prompt = quizStore.getRandomSkinnamaPrompt('CURSE');
         this.currentEvent = {
           ...base,
-          prompt: prompt?.text || "Mag de woorden 'Ja' en 'Nee' niet meer gebruiken."
+          prompt: prompt?.text || "Mag de woorden 'Ja' en 'Nee' niet meer gebruiken.",
+          stage: 'pick_target',
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
       case 'COWBOY': {
         this.currentEvent = {
           ...base,
-          baseSips: this.scaleSips(3)
+          baseSips: this.scaleSips(3),
+          stage: 'pick_target',
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -610,8 +743,13 @@ class SkinnamaEngine {
           ...base,
           stakeSips: stake,
           revengeSips: Math.ceil(stake * 1.5),
-          stage: 'pick_victim',
-          victimId: null
+          stage: 'pick_victim', // pick_victim -> victim_drinking -> pick_revenge -> revenge_drinking
+          draftVictimId: null,
+          victimId: null,
+          paidSips: null,
+          draftRevengeId: null,
+          revengeTargetId: null,
+          revengePaidSips: null
         };
         break;
       }
@@ -622,14 +760,21 @@ class SkinnamaEngine {
           ...base,
           allyId,
           eligibleVoterIds: voters,
-          votes: {} // playerId -> 'KEEP' | 'DEPOSE'
+          stage: 'ready', // ready -> voting -> counting (0.8s) -> resolved
+          votes: { [this.activeMonarchId]: 'KEEP' }, // Monarch automatically votes KEEP
+          result: null
         };
         break;
       }
       case 'ALL_OR_NOTHING': {
         this.currentEvent = {
           ...base,
-          stage: 'setup', // setup -> result
+          stage: 'setup', // setup -> result (with CARD_FLIP reveal between)
+          draftColor: 'RED',
+          draftStake: 0,
+          winChanceLabel: '50%',
+          chosenColor: null,
+          stake: 0,
           drawnCard: null,
           won: null
         };
@@ -641,7 +786,11 @@ class SkinnamaEngine {
           ...base,
           categoryWord: prompt?.text || 'Biermerken',
           baseSips: this.scaleSips(3),
-          stage: 'ready', // ready -> ticking -> exploded
+          stage: 'ready', // ready -> ticking -> exploded -> resolved
+          draftTargetId: null,
+          selectedTargetId: null,
+          calloutMain: null,
+          calloutSub: null,
           startedAt: null
         };
         break;
@@ -652,10 +801,16 @@ class SkinnamaEngine {
           ...base,
           secretCard,
           stage: 'pick_challenger', // pick_challenger -> guess_1 -> guess_2 -> resolved
+          draftChallengerId: null,
           challengerId: null,
           firstGuess: null,
+          firstGuessLabel: null,
           hint: null,
-          secondGuess: null
+          secondGuess: null,
+          secondGuessLabel: null,
+          wonByChallenger: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -664,13 +819,16 @@ class SkinnamaEngine {
         const others = this.players.filter((p) => p.id !== this.activeMonarchId);
         this.currentEvent = {
           ...base,
+          stage: 'playing', // playing -> resolved
+          cardHistory: [firstCard],
           currentCard: firstCard,
-          previousCard: null,
           pot: this.scaleSips(2),
           streak: 0,
           turnIndex: 0,
           turnOrder: [this.activeMonarchId, ...others.map((p) => p.id)],
-          lastOutcome: null
+          lastOutcome: null,
+          calloutMain: null,
+          calloutSub: null
         };
         break;
       }
@@ -681,7 +839,9 @@ class SkinnamaEngine {
           optionA: prompt?.text || 'Altijd hardop zeggen wat je denkt',
           optionB: prompt?.optionB || 'Nooit meer kunnen spreken',
           baseSips: this.scaleSips(2),
-          votes: {} // playerId -> 'A' | 'B'
+          stage: 'ready', // ready -> voting -> counting (0.8s) -> resolved
+          votes: {}, // playerId -> 'A' | 'B'
+          result: null
         };
         break;
       }
@@ -721,6 +881,14 @@ class SkinnamaEngine {
           chancePct: 0
         };
         this.phase = 'rebellion';
+        this.schedulePlotAlert({
+          alertType: 'REBELLION',
+          suspenseTitle: '🔥 ALARM AAN TAFEL!',
+          suspenseSubtitle: 'De tafel pikt dit schrikbewind niet langer...',
+          badge: '🔥 KANSOPSTAND!',
+          headline: 'DE TAFEL KOMT IN OPSTAND!',
+          sub: `${this.getPlayer(this.activeMonarchId)?.name || 'De Monarch'} deelde te veel slokken uit!`
+        });
         return;
       }
     }
@@ -737,6 +905,14 @@ class SkinnamaEngine {
           targetName: this.getPlayer(lastHit)?.name || 'Bondgenoot'
         };
         this.phase = 'incident';
+        this.schedulePlotAlert({
+          alertType: 'INCIDENT',
+          suspenseTitle: '💔 ONVERWACHT INCIDENT!',
+          suspenseSubtitle: 'Een heilig vredesverdrag staat op springen...',
+          badge: '💔 VERTROUWENSBREUK!',
+          headline: 'VERRAAD IN HET KONINKRIJK!',
+          sub: `Alliantie met ${this.currentIncident.targetName} in gevaar!`
+        });
         return;
       }
 
@@ -753,6 +929,14 @@ class SkinnamaEngine {
           revengeBaseSips: Math.max(2, Math.ceil(top.totalDebt / 2))
         };
         this.phase = 'incident';
+        this.schedulePlotAlert({
+          alertType: 'INCIDENT',
+          suspenseTitle: '⚡ ONVERWACHT INCIDENT!',
+          suspenseSubtitle: 'Er staat nog een oude rekening open...',
+          badge: '⚡ OPENSTAANDE REKENING!',
+          headline: 'TIJD VOOR AFREKENING!',
+          sub: `${this.currentIncident.targetName} smeerde jou eerder ${this.currentIncident.totalDebt} slokken aan!`
+        });
         return;
       }
     }
@@ -892,10 +1076,25 @@ class SkinnamaEngine {
       archetype,
       sipsGivenTotal: this.roundStats.sipsGivenTotal,
       sipsReceivedByMonarch: this.roundStats.sipsReceivedByMonarch,
-      categoryCounts: { ...this.roundStats.categoryCounts }
+      categoryCounts: { ...this.roundStats.categoryCounts },
+      stamped: false
     };
 
     this.phase = 'round_recap';
+    this.scheduleReveal({
+      kind: 'COURANT_STAMP',
+      suspenseTitle: '🗞️ De drukpersen draaien...',
+      suspenseSubtitle: `Het oordeel over het bewind van ${monarch?.name || 'de Monarch'} wordt gedrukt!`,
+      payload: {
+        monarchName: monarch?.name || 'Monarch',
+        archetype
+      },
+      delayMs: 800,
+      durationMs: 1100,
+      onFinish: () => {
+        if (this.recapData) this.recapData.stamped = true;
+      }
+    });
   }
 
   checkSmallPlayerTaxOrNextMonarch() {
@@ -933,11 +1132,16 @@ class SkinnamaEngine {
   // ACTION HANDLER
   // ==========================================
   canActAsMonarch(actor) {
-    return actor.isHost || actor.playerId === this.activeMonarchId;
+    if (this.screenMode === 'livingroom') {
+      return Boolean(actor.playerId && actor.playerId === this.activeMonarchId);
+    }
+    return Boolean(actor.isHost || actor.playerId === this.activeMonarchId);
   }
 
   handleAction(actor, action) {
     if (!action || !action.type) return { error: 'Ongeldige actie.' };
+    // Ignore inputs while a suspense/reveal animation is playing
+    if (this.revealState) return {};
 
     switch (action.type) {
       case 'ENTER_THRONE': {
@@ -947,10 +1151,21 @@ class SkinnamaEngine {
       }
 
       case 'PICK_DRAFT': {
-        if (this.phase !== 'event_choice' || !this.canActAsMonarch(actor)) return {};
+        if (this.phase !== 'event_choice' || this.chosenDraftKey || !this.canActAsMonarch(actor)) return {};
         const valid = this.draftOptions.find((o) => o.key === action.eventKey);
         if (!valid) return {};
-        this.launchEvent(valid.key);
+        this.chosenDraftKey = valid.key;
+        if (this.revealTimer) {
+          clearTimeout(this.revealTimer);
+          this.revealTimer = null;
+        }
+        this.revealTimer = setTimeout(() => {
+          this.revealTimer = null;
+          if (this.phase !== 'event_choice') return;
+          this.chosenDraftKey = null;
+          this.launchEvent(valid.key);
+          if (this.onStateChange) this.onStateChange();
+        }, 1550);
         return { changed: true };
       }
 
@@ -1042,9 +1257,23 @@ class SkinnamaEngine {
         const n = this.players.length;
         const prob = r / n;
         const success = r > 0 && Math.random() < prob;
-        this.rebellionState.rolled = true;
-        this.rebellionState.chancePct = Math.round(prob * 100);
-        this.rebellionState.success = success;
+        const chancePct = Math.round(prob * 100);
+
+        this.scheduleReveal({
+          kind: 'REBELLION_ROLL',
+          suspenseTitle: '🔥 De opstand barst los...',
+          suspenseSubtitle: `${r} van de ${n} spelers rebelleren (${chancePct}% kans op succes)!`,
+          payload: { chancePct, success, rebelCount: r, totalPlayers: n },
+          delayMs: 800,
+          durationMs: 1800,
+          onFinish: () => {
+            if (this.rebellionState) {
+              this.rebellionState.rolled = true;
+              this.rebellionState.chancePct = chancePct;
+              this.rebellionState.success = success;
+            }
+          }
+        });
         return { changed: true };
       }
 
@@ -1082,84 +1311,260 @@ class SkinnamaEngine {
     const ev = this.currentEvent;
     const key = ev.key;
 
-    if (key === 'DISTRIBUTE' || key === 'MOST_LIKELY') {
+    if (key === 'DISTRIBUTE') {
       if (!this.canActAsMonarch(actor)) return {};
-      const target = this.getPlayer(action.targetId);
-      if (!target || target.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, target.id)) {
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
         return {};
       }
-      const sips = this.recordDrinks(this.activeMonarchId, target.id, ev.baseSips, key);
-      this.completeEventWithSummary({
-        category: 'AGGRESSION',
-        title: ev.title,
-        headline: `${target.name} drinkt ${sips} slokken!`,
-        detail: sips > ev.baseSips ? `Inclusief actieve verdubbelaar (basis: ${ev.baseSips}).` : 'Proost!'
-      });
-      return { changed: true };
+      if (action.sub === 'SELECT_TARGET') {
+        const target = this.getPlayer(action.targetId);
+        if (!target || target.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, target.id)) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target || target.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, target.id)) return {};
+        const sips = this.recordDrinks(this.activeMonarchId, target.id, ev.baseSips, key);
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.selectedTargetName = target.name;
+        ev.effectiveSips = sips;
+        return { changed: true };
+      }
+      return {};
+    }
+
+    if (key === 'MOST_LIKELY') {
+      if (!this.canActAsMonarch(actor)) return {};
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_TARGET') {
+        const target = this.getPlayer(action.targetId);
+        if (!target || target.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, target.id)) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target || target.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, target.id)) return {};
+        const sips = this.recordDrinks(this.activeMonarchId, target.id, ev.baseSips, key);
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `🧠 ${target.name} is aangewezen en drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+        ev.calloutSub = sips > ev.baseSips ? `Inclusief actieve verdubbelaar (basis: ${ev.baseSips})` : 'Proost! 🍻';
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'ROCK_PAPER_DRINK') {
-      if (!this.canActAsMonarch(actor)) return {};
       if (ev.stage === 'pick_duelists') {
-        const ids = Array.isArray(action.duelists) ? action.duelists.slice(0, 2) : [];
-        if (ids.length !== 2 || ids[0] === ids[1]) return {};
-        ev.duelists = ids;
-        ev.stage = 'pick_loser';
-        return { changed: true };
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'TOGGLE_DUELIST') {
+          const pid = action.playerId;
+          if (!this.getPlayer(pid) || pid === this.activeMonarchId) return {};
+          if (ev.duelists.includes(pid)) {
+            ev.duelists = ev.duelists.filter((id) => id !== pid);
+          } else if (ev.duelists.length < 2) {
+            ev.duelists = [...ev.duelists, pid];
+          }
+          return { changed: true };
+        }
+        if (action.sub === 'CONFIRM_DUELISTS') {
+          if (ev.duelists.length !== 2) return {};
+          ev.stage = 'choosing';
+          ev.moves = {};
+          return { changed: true };
+        }
+        return {};
       }
-      if (ev.stage === 'pick_loser') {
-        const loser = this.getPlayer(action.loserId);
-        if (!loser || !ev.duelists.includes(loser.id)) return {};
-        const winnerId = ev.duelists.find((id) => id !== loser.id);
-        const sips = this.recordDrinks(winnerId, loser.id, ev.baseSips, 'ROCK_PAPER_DRINK');
-        this.completeEventWithSummary({
-          category: 'AGGRESSION',
-          title: '🖐️ Steen, Papier, Zat',
-          headline: `${loser.name} verliest het duel en drinkt ${sips} slokken!`,
-          detail: `${this.getPlayer(winnerId)?.name || 'Winnaar'} wint aan tafel.`
-        });
-        return { changed: true };
+
+      if (ev.stage === 'choosing') {
+        if (action.sub === 'PICK_MOVE') {
+          const pid = actor.playerId;
+          if (!pid || !ev.duelists.includes(pid)) return {};
+          if (ev.moves[pid]) return {}; // Already confirmed
+          const move = ['ROCK', 'PAPER', 'SCISSORS'].includes(action.move) ? action.move : null;
+          if (!move) return {};
+          ev.moves[pid] = move;
+
+          // Both duelists confirmed -> trigger suspense animation then reveal on Scherm 2!
+          if (ev.duelists.every((id) => Boolean(ev.moves[id]))) {
+            const [p1Id, p2Id] = ev.duelists;
+            const p1 = this.getPlayer(p1Id);
+            const p2 = this.getPlayer(p2Id);
+            const m1 = ev.moves[p1Id];
+            const m2 = ev.moves[p2Id];
+
+            const beats = { ROCK: 'SCISSORS', PAPER: 'ROCK', SCISSORS: 'PAPER' };
+            const isTie = m1 === m2;
+            const p1Wins = !isTie && beats[m1] === m2;
+
+            this.scheduleReveal({
+              kind: 'RPS_SHAKE',
+              suspenseTitle: '✊ Steen... ✋ Papier... ✌️ SCHAAR!',
+              suspenseSubtitle: `${p1?.name} vs ${p2?.name}`,
+              payload: {
+                p1Name: p1?.name,
+                p1Avatar: p1?.avatar,
+                p2Name: p2?.name,
+                p2Avatar: p2?.avatar
+              },
+              delayMs: 1100,
+              durationMs: 0,
+              onFinish: () => {
+                if (isTie) {
+                  this.recordDrinks(null, p1Id, 1, 'RPS_TIE', false);
+                  this.recordDrinks(null, p2Id, 1, 'RPS_TIE', false);
+                  ev.result = {
+                    isTie: true,
+                    winnerId: null,
+                    loserId: null,
+                    moves: { ...ev.moves },
+                    calloutMain: `⚖️ Gelijkspel! ${p1?.name} en ${p2?.name} drinken allebei 1 slok!`,
+                    calloutSub: 'Exact dezelfde keuze — proost samen! 🍻'
+                  };
+                } else {
+                  const winnerId = p1Wins ? p1Id : p2Id;
+                  const loserId = p1Wins ? p2Id : p1Id;
+                  const winner = this.getPlayer(winnerId);
+                  const loser = this.getPlayer(loserId);
+                  const sips = this.recordDrinks(winnerId, loserId, ev.baseSips, 'ROCK_PAPER_DRINK');
+                  ev.result = {
+                    isTie: false,
+                    winnerId,
+                    loserId,
+                    moves: { ...ev.moves },
+                    calloutMain: `🖐️ ${loser?.name} verliest en drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`,
+                    calloutSub: sips > ev.baseSips
+                      ? `${winner?.name} wint! (Inclusief verdubbelaar, basis: ${ev.baseSips})`
+                      : `${winner?.name} wint het duel!`
+                  };
+                }
+                ev.stage = 'resolved';
+              }
+            });
+          }
+          return { changed: true };
+        }
+        return {};
+      }
+
+      if (ev.stage === 'resolved') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
     }
 
     if (key === 'LOSER') {
       if (!this.canActAsMonarch(actor)) return {};
-      const target = this.getPlayer(action.targetId);
-      if (!target) return {};
-      this.currentLoserId = target.id;
-      this.completeEventWithSummary({
-        category: 'AGGRESSION',
-        title: '🎯 De Loser is Gekozen',
-        headline: `${target.name} is vanaf nu DE LOSER!`,
-        detail: 'Alle slokken waarbij deze speler betrokken is tellen DUBBEL (2×)!'
-      });
-      return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_TARGET') {
+        const target = this.getPlayer(action.targetId);
+        if (!target || target.id === this.activeMonarchId) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target || target.id === this.activeMonarchId) return {};
+        this.currentLoserId = target.id;
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `🎯 ${target.name} is vanaf nu DE LOSER!`;
+        ev.calloutSub = 'Alle slokken waarbij deze speler betrokken is tellen DUBBEL (2×)!';
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'PAYBACK') {
       if (!this.canActAsMonarch(actor)) return {};
-      const cand = ev.candidates.find((c) => c.playerId === action.targetId);
-      if (!cand) return {};
-      const mult = action.multiplier === 2 ? 2 : 1;
-      const baseSips = cand.maxSip * mult;
-      const sips = this.recordDrinks(this.activeMonarchId, cand.playerId, baseSips, 'PAYBACK');
-      this.settlePaybackDebt(cand.playerId, this.activeMonarchId);
-      this.completeEventWithSummary({
-        category: 'AGGRESSION',
-        title: '⚡ Payback (Bloedwraak)',
-        headline: `${cand.name} krijgt ${sips} wraakslokken terug!`,
-        detail: `${mult}× vergelding geëist — de oude rekening is nu vereffend.`
-      });
-      return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_CONFIG') {
+        if (action.targetId) {
+          const valid = ev.candidates.find((c) => c.playerId === action.targetId);
+          if (valid) ev.draftTargetId = valid.playerId;
+        }
+        if (action.multiplier === 1 || action.multiplier === 2) {
+          ev.draftMultiplier = action.multiplier;
+        }
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_WRAAK' || action.targetId) {
+        const tid = ev.draftTargetId || action.targetId;
+        const cand = ev.candidates.find((c) => c.playerId === tid);
+        if (!cand) return {};
+        const mult = (action.multiplier ?? ev.draftMultiplier) === 2 ? 2 : 1;
+        const baseSips = cand.maxSip * mult;
+        const sips = this.recordDrinks(this.activeMonarchId, cand.playerId, baseSips, 'PAYBACK');
+        this.settlePaybackDebt(cand.playerId, this.activeMonarchId);
+        ev.stage = 'resolved';
+        ev.selectedTargetId = cand.playerId;
+        ev.calloutMain = `⚡ ${cand.name} drinkt ${sips} ${sips === 1 ? 'wraakslok' : 'wraakslokken'}!`;
+        ev.calloutSub = sips > baseSips
+          ? `${mult}× vergelding + actieve verdubbelaar (basis: ${baseSips}) — rekening vereffend.`
+          : `${mult}× vergelding geëist — de oude rekening is nu vereffend.`;
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'ELIMINATION') {
       if (!this.canActAsMonarch(actor)) return {};
       if (ev.stage === 'pick_target') {
-        if (!ev.eligibleTargetIds.includes(action.targetId)) return {};
-        ev.targetId = action.targetId;
-        ev.stage = 'pick_winner';
-        return { changed: true };
+        if (action.sub === 'SELECT_TARGET') {
+          if (!ev.eligibleTargetIds.includes(action.targetId)) return {};
+          ev.draftTargetId = ev.draftTargetId === action.targetId ? null : action.targetId;
+          return { changed: true };
+        }
+        if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+          const tid = ev.draftTargetId || action.targetId;
+          if (!ev.eligibleTargetIds.includes(tid)) return {};
+          const target = this.getPlayer(tid);
+          const monarch = this.getPlayer(this.activeMonarchId);
+          ev.targetId = tid;
+
+          this.scheduleReveal({
+            kind: 'ELIM_CHALLENGE',
+            suspenseTitle: `👑 ${monarch?.name} daagt ${target?.name} uit!`,
+            suspenseSubtitle: 'De Eliminatie-challenge wordt onthuld...',
+            payload: null,
+            delayMs: 850,
+            durationMs: 0,
+            onFinish: () => {
+              ev.stage = 'pick_winner';
+            }
+          });
+          return { changed: true };
+        }
+        return {};
       }
       if (ev.stage === 'pick_winner') {
         const target = this.getPlayer(ev.targetId);
@@ -1170,150 +1575,280 @@ class SkinnamaEngine {
           challengerName: target.name,
           monarchWon
         };
+        ev.monarchWon = monarchWon;
+        ev.stage = 'resolved';
         if (monarchWon) {
           this.eliminatedMonarchIds.add(target.id);
           const sips = this.recordDrinks(this.activeMonarchId, target.id, 4, 'ELIMINATION_WIN');
-          this.completeEventWithSummary({
-            category: 'AGGRESSION',
-            title: '👑 KROONROOF GESLAAGD!',
-            headline: `${target.name} verliest de troon én drinkt ${sips} slokken!`,
-            detail: `${target.name} wordt dit spel geen Skinnamarink meer.`
-          });
+          ev.calloutMain = `👑 ELIMINATIE GESLAAGD! ${target.name} verliest de troon én drinkt ${sips} slokken!`;
+          ev.calloutSub = `${target.name} wordt dit spel geen Skinnamarink meer.`;
         } else {
           const sips = this.recordDrinks(target.id, this.activeMonarchId, 5, 'ELIMINATION_FAIL');
-          this.completeEventWithSummary({
-            category: 'AGGRESSION',
-            title: '🤡 STAATSGREEP MISLUKT!',
-            headline: `${monarch.name} faalt en drinkt zelf ${sips} strafslokken!`,
-            detail: `${target.name} behoudt het recht op de troon.`
-          });
+          ev.calloutMain = `🤡 ELIMINATIE MISLUKT! ${monarch.name} drinkt zelf ${sips} strafslokken!`;
+          ev.calloutSub = `${target.name} behoudt het recht op de troon.`;
         }
         return { changed: true };
+      }
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
     }
 
     if (key === 'ALLIANCE') {
       if (!this.canActAsMonarch(actor)) return {};
-      if (!ev.eligibleTargetIds.includes(action.targetId)) return {};
-      const target = this.getPlayer(action.targetId);
-      this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: target.id });
-      this.roundStats.alliancesFormed += 1;
-      this.completeEventWithSummary({
-        category: 'POLITICS',
-        title: '🤝 Vredesverdrag Gesloten',
-        headline: `${this.getPlayer(this.activeMonarchId)?.name} & ${target.name} zijn bondgenoten!`,
-        detail: 'Jullie kunnen elkaar geen directe slokken geven en zijn loyaal bij stemmingen en opstanden.'
-      });
-      return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_TARGET') {
+        if (!ev.eligibleTargetIds.includes(action.targetId)) return {};
+        ev.draftTargetId = ev.draftTargetId === action.targetId ? null : action.targetId;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const tid = ev.draftTargetId || action.targetId;
+        if (!ev.eligibleTargetIds.includes(tid)) return {};
+        const target = this.getPlayer(tid);
+        this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: target.id });
+        this.roundStats.alliancesFormed += 1;
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `🤝 ${this.getPlayer(this.activeMonarchId)?.name} & ${target.name} zijn bondgenoten!`;
+        ev.calloutSub = 'Geen directe slokken naar elkaar + loyaliteit bij stemmingen en opstanden.';
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'CURSE') {
       if (!this.canActAsMonarch(actor)) return {};
-      const target = this.getPlayer(action.targetId);
-      if (!target) return {};
-      this.completeEventWithSummary({
-        category: 'POLITICS',
-        title: '📜 Nieuwe Regel van Kracht',
-        headline: `${target.name}: "${ev.prompt}"`,
-        detail: 'Elke overtreding aan tafel = direct 2 strafslokken!'
-      });
-      return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_TARGET') {
+        const target = this.getPlayer(action.targetId);
+        if (!target || target.id === this.activeMonarchId) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target || target.id === this.activeMonarchId) return {};
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `📜 ${target.name} moet zich aan deze regel houden!`;
+        ev.calloutSub = 'Elke overtreding aan tafel = direct 2 strafslokken!';
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'COWBOY') {
       if (!this.canActAsMonarch(actor)) return {};
-      const target = this.getPlayer(action.targetId);
-      if (!target) return {};
-      const sips = this.recordDrinks(this.activeMonarchId, target.id, ev.baseSips, 'COWBOY');
-      this.completeEventWithSummary({
-        category: 'POLITICS',
-        title: '🤠 PANG! Het Referendum',
-        headline: `${target.name} had de meeste pistolen en drinkt ${sips} slokken!`,
-        detail: 'De tafel heeft gesproken.'
-      });
-      return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (action.sub === 'SELECT_TARGET') {
+        const target = this.getPlayer(action.targetId);
+        if (!target) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target) return {};
+        const sips = this.recordDrinks(this.activeMonarchId, target.id, ev.baseSips, 'COWBOY');
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `🤠 PANG! ${target.name} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+        ev.calloutSub = sips > ev.baseSips ? `Inclusief actieve verdubbelaar (basis: ${ev.baseSips})` : 'De meeste vingerpistolen hebben gesproken!';
+        return { changed: true };
+      }
+      return {};
     }
 
     if (key === 'BLOOD_DEAL') {
       if (ev.stage === 'pick_victim') {
         if (!this.canActAsMonarch(actor)) return {};
-        const victim = this.getPlayer(action.targetId);
-        if (!victim || victim.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, victim.id)) {
-          return {};
+        if (action.sub === 'SELECT_VICTIM') {
+          const victim = this.getPlayer(action.targetId);
+          if (!victim || victim.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, victim.id)) {
+            return {};
+          }
+          ev.draftVictimId = ev.draftVictimId === victim.id ? null : victim.id;
+          return { changed: true };
         }
-        const paid = this.recordDrinks(this.activeMonarchId, victim.id, ev.stakeSips, 'BLOOD_DEAL_STAKE');
-        ev.victimId = victim.id;
-        ev.paidSips = paid;
-        ev.stage = 'pick_revenge';
-        return { changed: true };
+        if (action.sub === 'CONFIRM_VICTIM') {
+          const victim = this.getPlayer(ev.draftVictimId);
+          if (!victim || victim.id === this.activeMonarchId || this.hasAlliance(this.activeMonarchId, victim.id)) {
+            return {};
+          }
+          const paid = this.recordDrinks(this.activeMonarchId, victim.id, ev.stakeSips, 'BLOOD_DEAL_STAKE');
+          ev.victimId = victim.id;
+          ev.paidSips = paid;
+          ev.stage = 'victim_drinking';
+          return { changed: true };
+        }
+        return {};
       }
+
+      if (ev.stage === 'victim_drinking') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONFIRM_VICTIM_DRANK') {
+          ev.stage = 'pick_revenge';
+          ev.draftRevengeId = null;
+          return { changed: true };
+        }
+        return {};
+      }
+
       if (ev.stage === 'pick_revenge') {
-        // Victim OR Host/Monarch can pick who gets revenge sips
-        if (!actor.isHost && actor.playerId !== ev.victimId && actor.playerId !== this.activeMonarchId) return {};
-        const target = this.getPlayer(action.targetId);
-        if (!target || target.id === ev.victimId) return {};
-        const revSips = this.recordDrinks(ev.victimId, target.id, ev.revengeSips, 'BLOOD_DEAL_REVENGE');
-        this.completeEventWithSummary({
-          category: 'POLITICS',
-          title: '🩸 Bloeddeal Voltooid',
-          headline: `${target.name} incasseert ${revSips} vergeldingsslokken!`,
-          detail: `${this.getPlayer(ev.victimId)?.name} nam ${ev.paidSips} inzet-slokken en sloeg keihard terug.`
-        });
-        return { changed: true };
+        // Victim chooses on their phone (or playing Host in pub mode)
+        const allowed = actor.playerId === ev.victimId || (this.screenMode === 'pub' && actor.isHost);
+        if (!allowed) return {};
+        if (action.sub === 'SELECT_REVENGE') {
+          const target = this.getPlayer(action.targetId);
+          if (!target || target.id === ev.victimId) return {};
+          ev.draftRevengeId = ev.draftRevengeId === target.id ? null : target.id;
+          return { changed: true };
+        }
+        if (action.sub === 'CONFIRM_REVENGE') {
+          const target = this.getPlayer(ev.draftRevengeId);
+          if (!target || target.id === ev.victimId) return {};
+          const revSips = this.recordDrinks(ev.victimId, target.id, ev.revengeSips, 'BLOOD_DEAL_REVENGE');
+          ev.revengeTargetId = target.id;
+          ev.revengePaidSips = revSips;
+          ev.stage = 'revenge_drinking';
+          return { changed: true };
+        }
+        return {};
+      }
+
+      if (ev.stage === 'revenge_drinking') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONFIRM_REVENGE_DRANK') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
     }
 
     if (key === 'MANDATE_EXTENSION') {
-      if (action.sub === 'VOTE') {
-        const pid = actor.playerId;
-        if (!pid || !ev.eligibleVoterIds.includes(pid)) return {};
-        let vote = action.vote === 'DEPOSE' ? 'DEPOSE' : 'KEEP';
-        // Active ally is locked from voting DEPOSE
-        if (pid === ev.allyId && vote === 'DEPOSE') {
-          vote = 'KEEP';
+      if (ev.stage === 'ready') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'OPEN_VOTE') {
+          ev.stage = 'voting';
+          return { changed: true };
         }
-        ev.votes[pid] = vote;
-        if (Object.keys(ev.votes).length >= ev.eligibleVoterIds.length) {
-          this.resolveMandateExtension();
-        }
-        return { changed: true };
+        return {};
       }
-      if (action.sub === 'CLOSE_VOTE' && this.canActAsMonarch(actor)) {
-        this.resolveMandateExtension();
-        return { changed: true };
+      if (ev.stage === 'voting') {
+        if (action.sub === 'VOTE') {
+          const pid = actor.playerId;
+          if (!pid || !ev.eligibleVoterIds.includes(pid)) return {};
+          let vote = action.vote === 'DEPOSE' ? 'DEPOSE' : 'KEEP';
+          if (pid === ev.allyId && vote === 'DEPOSE') {
+            vote = 'KEEP';
+          }
+          ev.votes[pid] = vote;
+          if (ev.eligibleVoterIds.every((id) => Boolean(ev.votes[id]))) {
+            this.resolveMandateExtension();
+          }
+          return { changed: true };
+        }
+        if (action.sub === 'CLOSE_VOTE' && this.canActAsMonarch(actor)) {
+          this.resolveMandateExtension();
+          return { changed: true };
+        }
+        return {};
+      }
+      if (ev.stage === 'resolved') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
     }
 
     if (key === 'ALL_OR_NOTHING') {
       if (!this.canActAsMonarch(actor)) return {};
+      const getOdds = (s) => (s === 2 ? { p: 0.625, label: '62,5%' } : s === 1 ? { p: 0.55, label: '55%' } : { p: 0.5, label: '50%' });
+
       if (ev.stage === 'setup') {
-        const color = action.color === 'BLACK' ? 'BLACK' : 'RED';
-        const stake = Math.min(2, Math.max(0, Number(action.stake) || 0));
-        const winChance = stake === 2 ? 0.75 : stake === 1 ? 0.62 : 0.5;
-        if (stake > 0) {
-          this.recordDrinks(null, this.activeMonarchId, stake, 'ALL_OR_NOTHING_STAKE', false);
+        if (action.sub === 'SET_CONFIG') {
+          if (action.color === 'RED' || action.color === 'BLACK') {
+            ev.draftColor = action.color;
+          }
+          if (action.stake !== undefined) {
+            ev.draftStake = Math.min(2, Math.max(0, Number(action.stake) || 0));
+          }
+          ev.winChanceLabel = getOdds(ev.draftStake).label;
+          return { changed: true };
         }
-        const won = Math.random() < winChance;
-        const drawnColor = won ? color : color === 'RED' ? 'BLACK' : 'RED';
-        ev.chosenColor = color;
-        ev.stake = stake;
-        ev.winChancePct = Math.round(winChance * 100);
-        ev.drawnCard = drawRandomCard(drawnColor);
-        ev.won = won;
-        ev.stage = 'result';
-        if (won) {
-          this.isMonarchDoubleDamageActive = true;
+
+        if (action.sub === 'DRAW') {
+          const color = ev.draftColor === 'BLACK' ? 'BLACK' : 'RED';
+          const stake = Math.min(2, Math.max(0, Number(ev.draftStake) || 0));
+          const odds = getOdds(stake);
+          if (stake > 0) {
+            this.recordDrinks(null, this.activeMonarchId, stake, 'ALL_OR_NOTHING_STAKE', false);
+          }
+          const won = Math.random() < odds.p;
+          const drawnColor = won ? color : color === 'RED' ? 'BLACK' : 'RED';
+          const drawnCard = drawRandomCard(drawnColor);
+          const colorText = color === 'RED' ? '♥ ♦ ROOD' : '♠ ♣ ZWART';
+          const stakeText = `${stake} ${stake === 1 ? 'slok' : 'slokken'} inzet (${odds.label} kans)`;
+
+          this.scheduleReveal({
+            kind: 'CARD_FLIP',
+            suspenseTitle: `Inzet: ${colorText} • ${stakeText}`,
+            suspenseSubtitle: 'De kaart wordt omgedraaid...',
+            payload: {
+              category: 'STRATEGY',
+              card: drawnCard,
+              won,
+              resultText: won ? '🔥 HOOGMOED ACTIEF! (2× SCHADE)' : '💀 VERLOREN! DIRECTE AFZETTING!'
+            },
+            delayMs: 800,
+            durationMs: 1200,
+            onFinish: () => {
+              ev.chosenColor = color;
+              ev.stake = stake;
+              ev.winChanceLabel = odds.label;
+              ev.drawnCard = drawnCard;
+              ev.won = won;
+              ev.stage = 'result';
+              if (won) {
+                this.isMonarchDoubleDamageActive = true;
+              }
+            }
+          });
+          return { changed: true };
         }
-        return { changed: true };
+        return {};
       }
+
       if (ev.stage === 'result') {
         if (ev.won) {
-          this.completeEventWithSummary({
-            category: 'STRATEGY',
-            title: '🔥 STATUS HOOGMOED ACTIEF!',
-            headline: 'Gok gewonnen! Dubbele schade voor de rest van je bewind!',
-            detail: 'Alle slokken die jij deze ronde uitdeelt tellen vanaf nu DUBBEL (2×)!'
-          });
+          this.advanceAfterSummary();
         } else {
           this.roundStats.abortedEarly = true;
           this.finishRoundToRecap();
@@ -1341,16 +1876,24 @@ class SkinnamaEngine {
         ev.stage = 'exploded';
         return { changed: true };
       }
-      if (ev.stage === 'exploded' && action.sub === 'PICK_LOSER') {
+      if (ev.stage === 'exploded' && action.sub === 'SELECT_TARGET') {
         const target = this.getPlayer(action.targetId);
         if (!target) return {};
+        ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
+        return { changed: true };
+      }
+      if (ev.stage === 'exploded' && (action.sub === 'CONFIRM_TARGET' || action.sub === 'PICK_LOSER')) {
+        const target = this.getPlayer(ev.draftTargetId || action.targetId);
+        if (!target) return {};
         const sips = this.recordDrinks(null, target.id, ev.baseSips, 'TIME_BOMB');
-        this.completeEventWithSummary({
-          category: 'CHAOS',
-          title: '💥 BOEM! De Tijdbom',
-          headline: `${target.name} had de bom en drinkt ${sips} slokken!`,
-          detail: `Categorie was: ${ev.categoryWord}.`
-        });
+        ev.stage = 'resolved';
+        ev.selectedTargetId = target.id;
+        ev.calloutMain = `💥 ${target.name} had de bom en drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+        ev.calloutSub = `Categorie was: ${ev.categoryWord}.`;
+        return { changed: true };
+      }
+      if (ev.stage === 'resolved' && action.sub === 'CONTINUE') {
+        this.advanceAfterSummary();
         return { changed: true };
       }
     }
@@ -1358,122 +1901,169 @@ class SkinnamaEngine {
     if (key === 'FUCK_THE_DEALER') {
       if (ev.stage === 'pick_challenger') {
         if (!this.canActAsMonarch(actor)) return {};
-        const ch = this.getPlayer(action.targetId);
-        if (!ch || ch.id === this.activeMonarchId) return {};
-        ev.challengerId = ch.id;
-        ev.stage = 'guess_1';
-        return { changed: true };
+        if (action.sub === 'SELECT_CHALLENGER') {
+          const ch = this.getPlayer(action.targetId);
+          if (!ch || ch.id === this.activeMonarchId) return {};
+          ev.draftChallengerId = ev.draftChallengerId === ch.id ? null : ch.id;
+          return { changed: true };
+        }
+        if (action.sub === 'CONFIRM_CHALLENGER' || action.targetId) {
+          const cid = ev.draftChallengerId || action.targetId;
+          const ch = this.getPlayer(cid);
+          if (!ch || ch.id === this.activeMonarchId) return {};
+          ev.challengerId = ch.id;
+          ev.stage = 'guess_1';
+          return { changed: true };
+        }
+        return {};
       }
       if (ev.stage === 'guess_1' || ev.stage === 'guess_2') {
-        if (!actor.isHost && actor.playerId !== ev.challengerId && actor.playerId !== this.activeMonarchId) return {};
+        const allowed = actor.playerId === ev.challengerId || (this.screenMode === 'pub' && actor.isHost);
+        if (!allowed) return {};
         const guess = Number(action.rankValue);
         if (!Number.isInteger(guess) || guess < 2 || guess > 14) return {};
         const actual = ev.secretCard.value;
+        const guessLabel = RANKS.find((r) => r.value === guess)?.label || String(guess);
+        const challengerName = this.getPlayer(ev.challengerId)?.name || 'Uitdager';
+        const monarchName = this.getPlayer(this.activeMonarchId)?.name || 'Skinnamarink';
 
         if (ev.stage === 'guess_1') {
           ev.firstGuess = guess;
+          ev.firstGuessLabel = guessLabel;
           if (guess === actual) {
-            const sips = this.recordDrinks(ev.challengerId, this.activeMonarchId, 4, 'FTD_DEALER_LOSE');
-            this.completeEventWithSummary({
-              category: 'CHAOS',
-              title: '🎴 Fuck the Dealer — IN ÉÉN KEER RAAK!',
-              headline: `De kaart was ${ev.secretCard.label}! Dealer drinkt ${sips} slokken!`,
-              detail: `${this.getPlayer(ev.challengerId)?.name} raadde het direct goed!`,
-              card: ev.secretCard
+            this.scheduleReveal({
+              kind: 'CARD_FLIP',
+              suspenseTitle: `🎴 Gok 1 van ${challengerName}: ${guessLabel}`,
+              suspenseSubtitle: 'De geheime kaart wordt omgedraaid...',
+              payload: {
+                category: 'CHAOS',
+                card: ev.secretCard,
+                won: true,
+                resultText: '🎯 IN ÉÉN KEER RAAK! 5 SLOKKEN VOOR DE DEALER!'
+              },
+              delayMs: 750,
+              durationMs: 1250,
+              onFinish: () => {
+                const sips = this.recordDrinks(ev.challengerId, this.activeMonarchId, 5, 'FTD_DEALER_LOSE');
+                ev.wonByChallenger = true;
+                ev.calloutMain = `🎯 IN ÉÉN KEER RAAK! ${monarchName} drinkt ${sips} slokken!`;
+                ev.calloutSub = `${challengerName} raadde ${ev.secretCard.label} direct bij de eerste gok!`;
+                ev.stage = 'resolved';
+              }
             });
           } else {
-            ev.hint = actual > guess ? 'HOGER' : 'LAGER';
-            ev.stage = 'guess_2';
+            const hint = actual > guess ? 'HOGER' : 'LAGER';
+            this.scheduleReveal({
+              kind: 'FTD_HINT',
+              suspenseTitle: `🎴 Gok 1 van ${challengerName}: ${guessLabel}`,
+              suspenseSubtitle: 'De Dealer kijkt naar de geheime kaart...',
+              payload: { hint, guessLabel },
+              delayMs: 650,
+              durationMs: 1000,
+              onFinish: () => {
+                ev.hint = hint;
+                ev.stage = 'guess_2';
+              }
+            });
           }
           return { changed: true };
         }
 
         if (ev.stage === 'guess_2') {
           ev.secondGuess = guess;
-          if (guess === actual) {
-            const sips = this.recordDrinks(ev.challengerId, this.activeMonarchId, 2, 'FTD_DEALER_LOSE');
-            this.completeEventWithSummary({
+          ev.secondGuessLabel = guessLabel;
+          const isHit = guess === actual;
+          this.scheduleReveal({
+            kind: 'CARD_FLIP',
+            suspenseTitle: `🎴 Gok 2 van ${challengerName}: ${guessLabel}`,
+            suspenseSubtitle: 'De geheime kaart wordt omgedraaid...',
+            payload: {
               category: 'CHAOS',
-              title: '🎴 Fuck the Dealer — 2e Poging Raak!',
-              headline: `De kaart was ${ev.secretCard.label}! Dealer drinkt ${sips} slokken!`,
-              detail: `${this.getPlayer(ev.challengerId)?.name} verslaat de Dealer!`,
-              card: ev.secretCard
-            });
-          } else {
-            const diff = Math.min(4, Math.max(1, Math.abs(actual - guess)));
-            const sips = this.recordDrinks(this.activeMonarchId, ev.challengerId, diff, 'FTD_CHALLENGER_LOSE');
-            this.completeEventWithSummary({
-              category: 'CHAOS',
-              title: '🎴 Fuck the Dealer — Mis!',
-              headline: `De kaart was ${ev.secretCard.label}! ${this.getPlayer(ev.challengerId)?.name} drinkt ${sips} slokken!`,
-              detail: `Verschil was ${Math.abs(actual - guess)} (max 4 basisslokken).`,
-              card: ev.secretCard
-            });
-          }
+              card: ev.secretCard,
+              won: isHit,
+              resultText: isHit ? '🎯 RAAK! 3 SLOKKEN VOOR DE DEALER!' : '😬 MIS! UITDAGER DRINKT HET VERSCHIL!'
+            },
+            delayMs: 750,
+            durationMs: 1250,
+            onFinish: () => {
+              if (isHit) {
+                const sips = this.recordDrinks(ev.challengerId, this.activeMonarchId, 3, 'FTD_DEALER_LOSE');
+                ev.wonByChallenger = true;
+                ev.calloutMain = `🎯 2e POGING RAAK! ${monarchName} drinkt ${sips} slokken!`;
+                ev.calloutSub = `${challengerName} raadde ${ev.secretCard.label} en verslaat de Dealer!`;
+              } else {
+                const diff = Math.abs(actual - guess);
+                const sips = this.recordDrinks(this.activeMonarchId, ev.challengerId, diff, 'FTD_CHALLENGER_LOSE');
+                ev.wonByChallenger = false;
+                ev.calloutMain = `😬 MIS! ${challengerName} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+                ev.calloutSub = `Gegokt: ${guessLabel} • Echte kaart: ${ev.secretCard.label} (verschil: ${diff}${sips > diff ? `, incl. verdubbelaar` : ''}).`;
+              }
+              ev.stage = 'resolved';
+            }
+          });
           return { changed: true };
         }
+      }
+      if (ev.stage === 'resolved') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
     }
 
     if (key === 'HIGHER_LOWER_TRAIN') {
-      const currentPlayerId = ev.turnOrder[ev.turnIndex % ev.turnOrder.length];
-      if (!actor.isHost && actor.playerId !== currentPlayerId && actor.playerId !== this.activeMonarchId) return {};
-      if (action.sub === 'STOP' && ev.streak >= 3) {
-        this.completeEventWithSummary({
-          category: 'CHAOS',
-          title: '🚂 Trein Veilig Aangekomen!',
-          headline: `${ev.streak} kaarten op rij goed geraden!`,
-          detail: 'Niemand hoeft de pot op te drinken — chapeau!',
-          card: ev.currentCard
-        });
-        return { changed: true };
+      if (ev.stage === 'resolved') {
+        if (!this.canActAsMonarch(actor)) return {};
+        if (action.sub === 'CONTINUE') {
+          this.advanceAfterSummary();
+          return { changed: true };
+        }
+        return {};
       }
+
+      const currentPlayerId = ev.turnOrder[ev.turnIndex % ev.turnOrder.length];
+      const allowed = actor.playerId === currentPlayerId || (this.screenMode === 'pub' && actor.isHost);
+      if (!allowed) return {};
 
       const guess = action.guess === 'LOWER' ? 'LOWER' : 'HIGHER';
       const nextCard = drawRandomCard();
       const prev = ev.currentCard;
-      ev.previousCard = prev;
-      ev.currentCard = nextCard;
-
-      if (nextCard.value === prev.value) {
-        ev.pot += 2;
-        ev.lastOutcome = `Gelijk (${nextCard.label})! +2 slokken in de pot (nu ${ev.pot}).`;
-        ev.turnIndex += 1;
-        return { changed: true };
-      }
-
+      const isTie = nextCard.value === prev.value;
       const correct = (guess === 'HIGHER' && nextCard.value > prev.value) ||
                       (guess === 'LOWER' && nextCard.value < prev.value);
 
-      if (correct) {
+      ev.cardHistory.push(nextCard);
+      ev.currentCard = nextCard;
+
+      if (isTie) {
+        ev.pot += 2;
         ev.streak += 1;
-        ev.lastOutcome = `Goed! ${nextCard.label} was ${guess === 'HIGHER' ? 'hoger' : 'lager'}.`;
+        ev.lastOutcome = `⚖️ Gelijk (${nextCard.label})! +2 slokken in de pot (nu ${ev.pot}).`;
         ev.turnIndex += 1;
-        if (ev.streak >= 5) {
-          this.completeEventWithSummary({
-            category: 'CHAOS',
-            title: '🚂 Trein Voltooid!',
-            headline: '5 keer op rij goed geraden! Niemand drinkt!',
-            detail: `Laatste kaart: ${nextCard.label}.`,
-            card: nextCard
-          });
-        }
-        return { changed: true };
+      } else if (correct) {
+        ev.streak += 1;
+        ev.lastOutcome = `✅ Goed! ${nextCard.label} was ${guess === 'HIGHER' ? 'hoger' : 'lager'} dan ${prev.label}.`;
+        ev.turnIndex += 1;
       } else {
+        const player = this.getPlayer(currentPlayerId);
         const sips = this.recordDrinks(null, currentPlayerId, ev.pot, 'HIGHER_LOWER_FAIL');
-        this.completeEventWithSummary({
-          category: 'CHAOS',
-          title: '🚂 Ontspoord!',
-          headline: `${this.getPlayer(currentPlayerId)?.name} gokte fout op ${nextCard.label} en drinkt ${sips} slokken!`,
-          detail: `Vorige kaart was ${prev.label}.`,
-          card: nextCard
-        });
-        return { changed: true };
+        ev.stage = 'resolved';
+        ev.lastOutcome = `💥 Fout! ${player?.name} gokte ${guess === 'HIGHER' ? 'hoger' : 'lager'} op ${prev.label}, maar trok ${nextCard.label}.`;
+        ev.calloutMain = `🚂 ONTSPOORD! ${player?.name} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+        ev.calloutSub = `Reeks gestopt op ${ev.streak} ${ev.streak === 1 ? 'kaart' : 'kaarten'} • Pot was ${ev.pot} slokken${sips > ev.pot ? ' (incl. verdubbelaar)' : ''}.`;
       }
+      return { changed: true };
     }
 
     if (key === 'DILEMMA') {
-      if (action.sub === 'VOTE') {
+      if (action.sub === 'OPEN_VOTE' && this.canActAsMonarch(actor) && ev.stage === 'ready') {
+        ev.stage = 'voting';
+        return { changed: true };
+      }
+      if (action.sub === 'VOTE' && ev.stage === 'voting') {
         const pid = actor.playerId;
         if (!pid) return {};
         ev.votes[pid] = action.choice === 'B' ? 'B' : 'A';
@@ -1482,8 +2072,12 @@ class SkinnamaEngine {
         }
         return { changed: true };
       }
-      if (action.sub === 'CLOSE_VOTE' && this.canActAsMonarch(actor)) {
+      if (action.sub === 'CLOSE_VOTE' && this.canActAsMonarch(actor) && ev.stage === 'voting') {
         this.resolveDilemma();
+        return { changed: true };
+      }
+      if (action.sub === 'CONTINUE' && this.canActAsMonarch(actor) && ev.stage === 'resolved') {
+        this.advanceAfterSummary();
         return { changed: true };
       }
     }
@@ -1493,48 +2087,534 @@ class SkinnamaEngine {
 
   resolveMandateExtension() {
     const ev = this.currentEvent;
+    if (!ev || ev.key !== 'MANDATE_EXTENSION' || ev.stage !== 'voting') return;
     const vals = Object.values(ev.votes);
     const keepCount = vals.filter((v) => v === 'KEEP').length;
     const deposeCount = vals.filter((v) => v === 'DEPOSE').length;
     const approved = keepCount >= deposeCount;
-    if (approved) {
-      this.maxEventsThisRound += 1;
+    const total = Math.max(1, keepCount + deposeCount);
+    const keepPct = Math.round((keepCount / total) * 100);
+    const deposePct = 100 - keepPct;
+
+    ev.stage = 'counting';
+    if (this.revealTimer) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = null;
     }
-    this.completeEventWithSummary({
-      category: 'POLITICS',
-      title: '⏳ Uitslag: Het Eeuwige Bewind',
-      headline: approved ? 'Mandaat VERLENGD! (+1 extra event!)' : 'Mandaat AFGEWEZEN!',
-      detail: `Stemmen: ${keepCount}× Laat Regeren vs ${deposeCount}× Zet Af.`
-    });
+
+    this.revealTimer = setTimeout(() => {
+      this.revealTimer = null;
+      if (!this.currentEvent || this.currentEvent.key !== 'MANDATE_EXTENSION') return;
+      if (approved) {
+        this.maxEventsThisRound += 1;
+      }
+      ev.result = {
+        approved,
+        keepCount,
+        deposeCount,
+        keepPct,
+        deposePct,
+        calloutMain: approved ? '👑 MANDAAT VERLENGD! (+1 extra event!)' : '⚔️ MANDAAT AFGEWEZEN!',
+        calloutSub: `Uitslag: ${keepCount}× Laat Regeren (${keepPct}%) vs ${deposeCount}× Zet Af (${deposePct}%)`
+      };
+      ev.stage = 'resolved';
+      if (this.onStateChange) this.onStateChange();
+    }, 800);
   }
 
   resolveDilemma() {
     const ev = this.currentEvent;
+    if (!ev || ev.key !== 'DILEMMA' || ev.stage !== 'voting') return;
     const aVoters = Object.entries(ev.votes).filter(([, v]) => v === 'A').map(([id]) => id);
     const bVoters = Object.entries(ev.votes).filter(([, v]) => v === 'B').map(([id]) => id);
+    const total = aVoters.length + bVoters.length;
+    const isTie = aVoters.length === bVoters.length;
+    const aPct = total > 0 ? Math.round((aVoters.length / total) * 100) : 50;
+    const bPct = total > 0 ? 100 - aPct : 50;
 
-    if (aVoters.length === bVoters.length || (aVoters.length === 0 && bVoters.length === 0)) {
-      this.completeEventWithSummary({
-        category: 'CHAOS',
-        title: '⚖️ Het Dilemma — Gelijkspel!',
-        headline: `Gelijkspel (${aVoters.length} vs ${bVoters.length})! Niemand drinkt!`,
-        detail: `A: "${ev.optionA}" • B: "${ev.optionB}"`
-      });
-      return;
+    ev.stage = 'counting';
+    if (this.revealTimer) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = null;
     }
 
-    const minority = aVoters.length < bVoters.length ? aVoters : bVoters;
-    const minorityNames = minority.map((id) => {
-      const sips = this.recordDrinks(null, id, ev.baseSips, 'DILEMMA_MINORITY');
-      return `${this.getPlayer(id)?.name} (${sips})`;
-    });
+    this.revealTimer = setTimeout(() => {
+      this.revealTimer = null;
+      if (!this.currentEvent || this.currentEvent.key !== 'DILEMMA') return;
 
-    this.completeEventWithSummary({
-      category: 'CHAOS',
-      title: '⚖️ Het Dilemma — Minderheid Drinkt!',
-      headline: `Minderheid: ${minorityNames.join(', ')}`,
-      detail: `Uitslag: ${aVoters.length}× Optie A vs ${bVoters.length}× Optie B.`
-    });
+      let calloutMain;
+      let calloutSub;
+      let minorityOption = null;
+
+      if (isTie || total === 0) {
+        calloutMain = '⚖️ Gelijkspel! Niemand drinkt!';
+        calloutSub = `De tafel is precies verdeeld (${aVoters.length}× A vs ${bVoters.length}× B).`;
+      } else {
+        const minority = aVoters.length < bVoters.length ? aVoters : bVoters;
+        minorityOption = aVoters.length < bVoters.length ? 'A' : 'B';
+        const minorityNames = minority.map((id) => {
+          const sips = this.recordDrinks(null, id, ev.baseSips, 'DILEMMA_MINORITY');
+          return `${this.getPlayer(id)?.name} (${sips})`;
+        });
+        calloutMain = `🍺 Minderheid (Optie ${minorityOption}) drinkt: ${minorityNames.join(', ')}`;
+        calloutSub = `Uitslag: ${aVoters.length}× Optie A (${aPct}%) vs ${bVoters.length}× Optie B (${bPct}%)`;
+      }
+
+      ev.result = {
+        aCount: aVoters.length,
+        bCount: bVoters.length,
+        aPct,
+        bPct,
+        isTie,
+        minorityOption,
+        calloutMain,
+        calloutSub
+      };
+      ev.stage = 'resolved';
+      if (this.onStateChange) this.onStateChange();
+    }, 800);
+  }
+
+  // ==========================================
+  // DEBUG / TEST HELPERS (/host?debug=1)
+  // ==========================================
+  handleDebugAction(action) {
+    if (!action || !action.type) return { changed: false };
+    const others = this.players.filter((p) => p.id !== this.activeMonarchId);
+    const firstOther = others[0] || this.players[0];
+
+    switch (action.type) {
+      case 'GOTO_CHOICE': {
+        this.cleanup();
+        this.lastSummary = null;
+        this.currentIncident = null;
+        this.rebellionState = null;
+        this.currentEvent = null;
+        this.draftOptions = this.buildDraftForStep(this.eventStep === 1 ? 0 : this.eventStep);
+        this.chosenDraftKey = null;
+        this.phase = 'event_choice';
+        return { changed: true };
+      }
+      case 'LAUNCH_EVENT': {
+        if (!EVENT_CATALOG[action.eventKey]) return { changed: false };
+        this.cleanup();
+        this.lastSummary = null;
+        this.currentIncident = null;
+        this.rebellionState = null;
+
+        // Seed synthetic debt if launching PAYBACK with no debt yet
+        if (action.eventKey === 'PAYBACK' && this.getPaybackCandidates(this.activeMonarchId).length === 0 && firstOther) {
+          this.recordDrinks(firstOther.id, this.activeMonarchId, 3, 'DEBUG_DEBT', false);
+        }
+
+        this.launchEvent(action.eventKey);
+
+        // Ensure eligible targets exist for ELIMINATION / ALLIANCE even on last monarch
+        if ((action.eventKey === 'ELIMINATION' || action.eventKey === 'ALLIANCE') &&
+            this.currentEvent &&
+            (!this.currentEvent.eligibleTargetIds || this.currentEvent.eligibleTargetIds.length === 0)) {
+          this.currentEvent.eligibleTargetIds = others.map((p) => p.id);
+        }
+        return { changed: true };
+      }
+
+      case 'TRIGGER_INCIDENT': {
+        this.cleanup();
+        if (!firstOther) return { changed: false };
+        if (action.incidentType === 'BETRAYAL') {
+          if (!this.hasAlliance(this.activeMonarchId, firstOther.id)) {
+            this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: firstOther.id });
+          }
+          this.currentIncident = {
+            type: 'BETRAYAL',
+            targetId: firstOther.id,
+            targetName: firstOther.name
+          };
+          this.phase = 'incident';
+          this.schedulePlotAlert({
+            alertType: 'INCIDENT',
+            suspenseTitle: '💔 ONVERWACHT INCIDENT!',
+            suspenseSubtitle: 'Een heilig vredesverdrag staat op springen...',
+            badge: '💔 VERTROUWENSBREUK!',
+            headline: 'VERRAAD IN HET KONINKRIJK!',
+            sub: `Alliantie met ${this.currentIncident.targetName} in gevaar!`
+          });
+        } else {
+          this.currentIncident = {
+            type: 'PAYBACK',
+            targetId: firstOther.id,
+            targetName: firstOther.name,
+            totalDebt: 4,
+            revengeBaseSips: 2
+          };
+          this.phase = 'incident';
+          this.schedulePlotAlert({
+            alertType: 'INCIDENT',
+            suspenseTitle: '⚡ ONVERWACHT INCIDENT!',
+            suspenseSubtitle: 'Er staat nog een oude rekening open...',
+            badge: '⚡ OPENSTAANDE REKENING!',
+            headline: 'TIJD VOOR AFREKENING!',
+            sub: `${this.currentIncident.targetName} smeerde jou eerder ${this.currentIncident.totalDebt} slokken aan!`
+          });
+        }
+        return { changed: true };
+      }
+
+      case 'TRIGGER_REBELLION': {
+        this.cleanup();
+        const allyId = this.getAllyIdOf(this.activeMonarchId);
+        const eligibleRebels = this.players
+          .filter((p) => p.id !== this.activeMonarchId && p.id !== allyId)
+          .map((p) => p.id);
+        this.rebellionState = {
+          allyId,
+          eligibleRebelIds: eligibleRebels,
+          rebelIds: [],
+          rolled: false,
+          success: null,
+          chancePct: 0
+        };
+        this.phase = 'rebellion';
+        this.schedulePlotAlert({
+          alertType: 'REBELLION',
+          suspenseTitle: '🔥 ALARM AAN TAFEL!',
+          suspenseSubtitle: 'De tafel pikt dit schrikbewind niet langer...',
+          badge: '🔥 KANSOPSTAND!',
+          headline: 'DE TAFEL KOMT IN OPSTAND!',
+          sub: `${this.getPlayer(this.activeMonarchId)?.name || 'De Monarch'} deelde te veel slokken uit!`
+        });
+        return { changed: true };
+      }
+
+      case 'TRIGGER_COURANT': {
+        this.finishRoundToRecap();
+        return { changed: true };
+      }
+
+      case 'TRIGGER_TAX': {
+        this.cleanup();
+        const lowest = firstOther || this.players[0];
+        this.taxData = {
+          lowestPlayerId: lowest.id,
+          lowestPlayerName: lowest.name,
+          lowestDrinks: this.drinksReceived.get(lowest.id) || 0,
+          highestPlayerName: this.getPlayer(this.activeMonarchId)?.name || 'Monarch',
+          highestDrinks: (this.drinksReceived.get(lowest.id) || 0) + 3,
+          taxSips: 3
+        };
+        this.phase = 'small_player_tax';
+        return { changed: true };
+      }
+
+      case 'TOGGLE_HOOGMOED': {
+        this.isMonarchDoubleDamageActive = !this.isMonarchDoubleDamageActive;
+        return { changed: true };
+      }
+
+      case 'TOGGLE_LOSER': {
+        if (this.currentLoserId) {
+          this.currentLoserId = null;
+        } else if (firstOther) {
+          this.currentLoserId = firstOther.id;
+        }
+        return { changed: true };
+      }
+
+      case 'TOGGLE_ALLIANCE': {
+        if (this.alliances.length > 0) {
+          this.alliances = [];
+        } else if (firstOther) {
+          this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: firstOther.id });
+        }
+        return { changed: true };
+      }
+
+      case 'BOTS_ACT': {
+        const bots = this.players.filter((p) => p.isBot);
+        if (!bots.length || this.revealState) return { changed: false };
+        const monarch = this.getPlayer(this.activeMonarchId);
+        const monarchIsBot = Boolean(monarch && monarch.isBot);
+        const monarchActor = { isHost: false, playerId: this.activeMonarchId };
+        const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+        let anyChanged = false;
+
+        if (this.phase === 'throne_intro' && monarchIsBot) {
+          return this.handleAction(monarchActor, { type: 'ENTER_THRONE' });
+        }
+        if (this.phase === 'event_choice' && monarchIsBot && this.draftOptions.length > 0) {
+          return this.handleAction(monarchActor, { type: 'PICK_DRAFT', eventKey: pickRandom(this.draftOptions).key });
+        }
+        if (this.phase === 'event_summary' && monarchIsBot) {
+          return this.handleAction(monarchActor, { type: 'CONTINUE_SUMMARY' });
+        }
+        if (this.phase === 'round_recap' && monarchIsBot) {
+          return this.handleAction(monarchActor, { type: 'FINISH_RECAP' });
+        }
+        if (this.phase === 'small_player_tax' && monarchIsBot) {
+          return this.handleAction(monarchActor, { type: 'ACCEPT_TAX' });
+        }
+        if (this.phase === 'incident' && this.currentIncident && monarchIsBot) {
+          const choice = this.currentIncident.type === 'BETRAYAL'
+            ? (Math.random() < 0.5 ? 'BETRAY' : 'LOYAL')
+            : (Math.random() < 0.5 ? 'REVENGE' : 'MERCY');
+          return this.handleAction(monarchActor, { type: 'RESOLVE_INCIDENT', choice });
+        }
+
+        if (this.phase === 'rebellion' && this.rebellionState) {
+          if (!this.rebellionState.rolled) {
+            for (const b of bots) {
+              if (this.rebellionState.eligibleRebelIds.includes(b.id) && !this.rebellionState.rebelIds.includes(b.id)) {
+                const res = this.handleAction({ isHost: false, playerId: b.id }, { type: 'REBELLION_JOIN' });
+                if (res.changed) anyChanged = true;
+              }
+            }
+            if (!anyChanged && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'REBELLION_ROLL' });
+            }
+            return { changed: anyChanged };
+          } else if (monarchIsBot) {
+            return this.handleAction(monarchActor, { type: 'REBELLION_CONTINUE' });
+          }
+          return { changed: false };
+        }
+
+        if (this.phase === 'event_active' && this.currentEvent) {
+          const ev = this.currentEvent;
+          const key = ev.key;
+
+          if (key === 'DILEMMA') {
+            if (ev.stage === 'ready' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'OPEN_VOTE' });
+            }
+            if (ev.stage === 'voting') {
+              for (const b of bots) {
+                if (!ev.votes[b.id]) {
+                  const res = this.handleAction({ isHost: false, playerId: b.id }, {
+                    type: 'RESOLVE_EVENT',
+                    sub: 'VOTE',
+                    choice: Math.random() < 0.5 ? 'A' : 'B'
+                  });
+                  if (res.changed) anyChanged = true;
+                }
+              }
+              if (!anyChanged && monarchIsBot) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CLOSE_VOTE' });
+              }
+              return { changed: anyChanged };
+            }
+            if (ev.stage === 'resolved' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+            }
+            return { changed: false };
+          }
+
+          if (key === 'MANDATE_EXTENSION') {
+            if (ev.stage === 'ready' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'OPEN_VOTE' });
+            }
+            if (ev.stage === 'voting') {
+              for (const b of bots) {
+                if (ev.eligibleVoterIds.includes(b.id) && !ev.votes[b.id]) {
+                  const res = this.handleAction({ isHost: false, playerId: b.id }, {
+                    type: 'RESOLVE_EVENT',
+                    sub: 'VOTE',
+                    vote: Math.random() < 0.5 ? 'KEEP' : 'DEPOSE'
+                  });
+                  if (res.changed) anyChanged = true;
+                }
+              }
+              if (!anyChanged && monarchIsBot) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CLOSE_VOTE' });
+              }
+              return { changed: anyChanged };
+            }
+            if (ev.stage === 'resolved' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+            }
+            return { changed: false };
+          }
+
+          if (key === 'BLOOD_DEAL') {
+            if (ev.stage === 'pick_victim' && monarchIsBot) {
+              if (!ev.draftVictimId) {
+                const valid = others.filter((p) => !this.hasAlliance(this.activeMonarchId, p.id));
+                if (valid.length) {
+                  return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_VICTIM', targetId: pickRandom(valid).id });
+                }
+              } else {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_VICTIM' });
+              }
+            } else if (ev.stage === 'victim_drinking' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_VICTIM_DRANK' });
+            } else if (ev.stage === 'pick_revenge') {
+              const victim = this.getPlayer(ev.victimId);
+              if (victim?.isBot) {
+                const victimActor = { isHost: false, playerId: victim.id };
+                if (!ev.draftRevengeId) {
+                  const targets = this.players.filter((p) => p.id !== ev.victimId);
+                  if (targets.length) {
+                    return this.handleAction(victimActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_REVENGE', targetId: pickRandom(targets).id });
+                  }
+                } else {
+                  return this.handleAction(victimActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_REVENGE' });
+                }
+              }
+            } else if (ev.stage === 'revenge_drinking' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_REVENGE_DRANK' });
+            }
+            return { changed: false };
+          }
+
+          if (key === 'FUCK_THE_DEALER') {
+            if (ev.stage === 'pick_challenger' && monarchIsBot && others.length) {
+              if (!ev.draftChallengerId) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_CHALLENGER', targetId: pickRandom(others).id });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_CHALLENGER' });
+            }
+            if (ev.stage === 'guess_1' || ev.stage === 'guess_2') {
+              const ch = this.getPlayer(ev.challengerId);
+              if (ch?.isBot) {
+                let rankValue = 2 + Math.floor(Math.random() * 13);
+                if (ev.stage === 'guess_2' && ev.firstGuess) {
+                  if (ev.hint === 'HOGER' && ev.firstGuess < 14) {
+                    rankValue = ev.firstGuess + 1 + Math.floor(Math.random() * (14 - ev.firstGuess));
+                  } else if (ev.hint === 'LAGER' && ev.firstGuess > 2) {
+                    rankValue = 2 + Math.floor(Math.random() * (ev.firstGuess - 2));
+                  }
+                }
+                return this.handleAction({ isHost: false, playerId: ch.id }, {
+                  type: 'RESOLVE_EVENT',
+                  rankValue
+                });
+              }
+            }
+            if (ev.stage === 'resolved' && monarchIsBot) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+            }
+            return { changed: false };
+          }
+
+          if (key === 'HIGHER_LOWER_TRAIN') {
+            if (ev.stage === 'resolved') {
+              if (monarchIsBot) return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+              return { changed: false };
+            }
+            const turnPid = ev.turnOrder[ev.turnIndex % ev.turnOrder.length];
+            const turnPlayer = this.getPlayer(turnPid);
+            if (turnPlayer?.isBot) {
+              const guess = ev.currentCard.value <= 8 ? 'HIGHER' : 'LOWER';
+              return this.handleAction({ isHost: false, playerId: turnPid }, {
+                type: 'RESOLVE_EVENT',
+                guess
+              });
+            }
+            return { changed: false };
+          }
+
+          if (key === 'ROCK_PAPER_DRINK') {
+            if (ev.stage === 'choosing') {
+              const movesList = ['ROCK', 'PAPER', 'SCISSORS'];
+              for (const id of ev.duelists) {
+                const p = this.getPlayer(id);
+                if (p?.isBot && !ev.moves[id]) {
+                  const res = this.handleAction({ isHost: false, playerId: id }, {
+                    type: 'RESOLVE_EVENT',
+                    sub: 'PICK_MOVE',
+                    move: pickRandom(movesList)
+                  });
+                  if (res.changed) anyChanged = true;
+                }
+              }
+              return { changed: anyChanged };
+            }
+            if (monarchIsBot) {
+              if (ev.stage === 'pick_duelists') {
+                if (ev.duelists.length < 2 && others.length >= 2) {
+                  const nextPick = others.find((p) => !ev.duelists.includes(p.id));
+                  if (nextPick) {
+                    return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'TOGGLE_DUELIST', playerId: nextPick.id });
+                  }
+                }
+                if (ev.duelists.length === 2) {
+                  return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_DUELISTS' });
+                }
+              }
+              if (ev.stage === 'resolved') {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+              }
+            }
+            return { changed: false };
+          }
+
+          if (monarchIsBot) {
+            if (ev.stage === 'resolved' && ['DISTRIBUTE', 'MOST_LIKELY', 'LOSER', 'ALLIANCE', 'CURSE', 'COWBOY', 'TIME_BOMB', 'PAYBACK', 'ELIMINATION'].includes(key)) {
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+            }
+            if (key === 'DISTRIBUTE' || key === 'MOST_LIKELY') {
+              if (!ev.draftTargetId) {
+                const valid = others.filter((p) => !this.hasAlliance(this.activeMonarchId, p.id));
+                if (valid.length) return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(valid).id });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+            } else if (key === 'LOSER' || key === 'CURSE') {
+              if (!ev.draftTargetId && others.length) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(others).id });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+            } else if (key === 'COWBOY') {
+              if (!ev.draftTargetId) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(this.players).id });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+            } else if (key === 'ALLIANCE' && ev.eligibleTargetIds?.length) {
+              if (!ev.draftTargetId) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(ev.eligibleTargetIds) });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+            } else if (key === 'PAYBACK' && ev.candidates?.length) {
+              if (!ev.draftTargetId) {
+                return this.handleAction(monarchActor, {
+                  type: 'RESOLVE_EVENT',
+                  sub: 'SELECT_CONFIG',
+                  targetId: pickRandom(ev.candidates).playerId,
+                  multiplier: Math.random() < 0.5 ? 1 : 2
+                });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_WRAAK' });
+            } else if (key === 'ELIMINATION') {
+              if (ev.stage === 'pick_target' && ev.eligibleTargetIds?.length) {
+                if (!ev.draftTargetId) {
+                  return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(ev.eligibleTargetIds) });
+                }
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+              }
+              if (ev.stage === 'pick_winner') {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', winner: Math.random() < 0.5 ? 'MONARCH' : 'CHALLENGER' });
+              }
+            } else if (key === 'ALL_OR_NOTHING') {
+              if (ev.stage === 'setup') {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'DRAW' });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT' });
+            } else if (key === 'TIME_BOMB') {
+              if (ev.stage === 'ready') return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'START' });
+              if (ev.stage === 'ticking') return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'FORCE_EXPLODE' });
+              if (ev.stage === 'exploded') {
+                if (!ev.draftTargetId) {
+                  return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(this.players).id });
+                }
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+              }
+            }
+          }
+        }
+        return { changed: anyChanged };
+      }
+
+      default:
+        return { changed: false };
+    }
   }
 
   // ==========================================
@@ -1543,19 +2623,20 @@ class SkinnamaEngine {
   getStateFor(viewer) {
     // viewer: { isHost, playerId }
     const monarch = this.getPlayer(this.activeMonarchId);
-    const isMonarch = viewer.playerId && viewer.playerId === this.activeMonarchId;
-    const canControl = Boolean(viewer.isHost || isMonarch);
+    const isMonarch = Boolean(viewer.playerId && viewer.playerId === this.activeMonarchId);
+    const isDisplayOnly = Boolean(viewer.isHost && this.screenMode === 'livingroom');
+    const canControl = isDisplayOnly ? false : Boolean(viewer.isHost || isMonarch);
 
-    // Sanitize secret card in Fuck The Dealer so only Dealer/Host sees it before reveal
+    // Sanitize secret card in Fuck The Dealer so it stays hidden until stage === 'resolved'
     let eventView = this.currentEvent ? { ...this.currentEvent } : null;
-    if (eventView && eventView.key === 'FUCK_THE_DEALER') {
-      const canSeeCard = isMonarch || viewer.isHost;
+    if (eventView && eventView.key === 'FUCK_THE_DEALER' && eventView.stage !== 'resolved') {
+      const canSeeCard = isMonarch || (viewer.isHost && this.screenMode === 'pub');
       if (!canSeeCard) {
         eventView.secretCard = null;
       }
     }
 
-    // Sanitize anonymous votes until closed
+    // Sanitize anonymous votes / RPS moves until resolved
     if (eventView && (eventView.key === 'MANDATE_EXTENSION' || eventView.key === 'DILEMMA')) {
       const votedCount = Object.keys(eventView.votes || {}).length;
       const myVote = viewer.playerId ? eventView.votes[viewer.playerId] || null : null;
@@ -1564,6 +2645,21 @@ class SkinnamaEngine {
         votes: undefined,
         votedCount,
         myVote
+      };
+      if (eventView.key === 'DILEMMA' && eventView.stage === 'ready') {
+        eventView.optionA = null;
+        eventView.optionB = null;
+      }
+    }
+
+    if (eventView && eventView.key === 'ROCK_PAPER_DRINK' && eventView.stage === 'choosing') {
+      const confirmedIds = Object.keys(eventView.moves || {});
+      const myMove = viewer.playerId ? eventView.moves[viewer.playerId] || null : null;
+      eventView = {
+        ...eventView,
+        moves: undefined,
+        confirmedIds,
+        myMove
       };
     }
 
@@ -1582,7 +2678,46 @@ class SkinnamaEngine {
       }))
       .sort((a, b) => b.received - a.received);
 
+    // Sanitize revealState during suspense so the outcome isn't leaked early
+    let revealView = null;
+    if (this.revealState) {
+      revealView = {
+        id: this.revealState.id,
+        kind: this.revealState.kind,
+        stage: this.revealState.stage,
+        suspenseTitle: this.revealState.suspenseTitle,
+        suspenseSubtitle: this.revealState.suspenseSubtitle,
+        payload: this.revealState.stage === 'animating' ? this.revealState.payload : null
+      };
+    }
+
+    let throneDossier = null;
+    if (this.phase === 'throne_intro' && monarch) {
+      const monarchIdxInBoard = scoreboard.findIndex((p) => p.id === monarch.id);
+      const debts = this.getPaybackDebtCandidates(monarch.id)
+        .sort((a, b) => b.totalDebt - a.totalDebt)
+        .slice(0, 2)
+        .map((d) => ({
+          name: d.name,
+          avatar: this.getPlayer(d.playerId)?.avatar || '🍺',
+          totalDebt: d.totalDebt
+        }));
+      const allyId = this.getAllyIdOf(monarch.id);
+      throneDossier = {
+        received: this.drinksReceived.get(monarch.id) || 0,
+        given: this.drinksGiven.get(monarch.id) || 0,
+        rank: monarchIdxInBoard >= 0 ? monarchIdxInBoard + 1 : 1,
+        totalPlayers: this.players.length,
+        topDebtors: debts,
+        allyName: allyId ? this.getPlayer(allyId)?.name || null : null
+      };
+    }
+
     return {
+      screenMode: this.screenMode,
+      isDisplayOnly,
+      revealState: revealView,
+      throneDossier,
       phase: this.phase,
       eventStep: this.eventStep,
       maxEventsThisRound: this.maxEventsThisRound,
@@ -1613,6 +2748,7 @@ class SkinnamaEngine {
         received: this.drinksReceived.get(p.id) || 0
       })),
       draftOptions: this.phase === 'event_choice' ? this.draftOptions : [],
+      chosenDraftKey: this.phase === 'event_choice' ? this.chosenDraftKey : null,
       currentEvent: eventView,
       lastSummary: this.lastSummary,
       currentIncident: this.currentIncident,

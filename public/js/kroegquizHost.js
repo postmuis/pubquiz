@@ -1,5 +1,4 @@
 const LETTERS = ['A', 'B', 'C', 'D'];
-const COLORS = ['var(--opt-0)', 'var(--opt-1)', 'var(--opt-2)', 'var(--opt-3)'];
 
 const socket = io();
 
@@ -31,26 +30,13 @@ function setSelectedMode(mode) {
 btnModeLivingroom.addEventListener('click', () => setSelectedMode('livingroom'));
 btnModePub.addEventListener('click', () => setSelectedMode('pub'));
 
-// Game mode selection
-function updateGameModePanels() {
-  const isSkinnama = selectedGameMode === 'skinnamadrink';
-  document.getElementById('pubquizConfigPanel').classList.toggle('hidden', isSkinnama);
-  document.getElementById('questionCountWrap').classList.toggle('hidden', isSkinnama);
-  document.getElementById('skinnamaConfigPanel').classList.toggle('hidden', !isSkinnama);
-  if (isSkinnama) {
-    document.getElementById('btnOpenTable').disabled = false;
-  } else {
-    renderCategories();
-  }
-}
-
 document.querySelectorAll('.gamemode-card').forEach((card) => {
   card.addEventListener('click', () => {
     selectedGameMode = card.dataset.gamemode;
     document.querySelectorAll('.gamemode-card').forEach((c) => {
       c.classList.toggle('active', c.dataset.gamemode === selectedGameMode);
     });
-    updateGameModePanels();
+    renderCategories();
   });
 });
 
@@ -60,8 +46,7 @@ const views = {
   lobby: document.getElementById('viewLobby'),
   question: document.getElementById('viewQuestion'),
   leaderboard: document.getElementById('viewLeaderboard'),
-  podium: document.getElementById('viewPodium'),
-  skinnama: document.getElementById('viewSkinnama')
+  podium: document.getElementById('viewPodium')
 };
 
 function showView(name) {
@@ -69,6 +54,9 @@ function showView(name) {
     el.classList.toggle('hidden', key !== name);
   });
   document.getElementById('topbarActions').classList.toggle('hidden', name !== 'library');
+
+  const isLiveGame = ['question', 'leaderboard', 'podium'].includes(name);
+  document.body.classList.toggle('tv-mode', activeRoomMode === 'livingroom' && isLiveGame);
 }
 
 function escapeHtml(str) {
@@ -81,18 +69,16 @@ function escapeHtml(str) {
 }
 
 // ==========================================
-// 1. CATEGORIES & GAME MODE SETUP
+// 1. CATEGORIES & QUIZ SETUP
 // ==========================================
 async function loadCategories() {
   try {
     const res = await fetch('/api/categories');
     const data = await res.json();
     categoriesData = data.categories || [];
-    // Default: select all categories on first load
     if (selectedCategories.size === 0) {
       categoriesData.forEach((c) => selectedCategories.add(c.category));
     } else {
-      // Remove any categories that no longer exist
       const valid = new Set(categoriesData.map((c) => c.category));
       for (const c of Array.from(selectedCategories)) {
         if (!valid.has(c)) selectedCategories.delete(c);
@@ -171,10 +157,6 @@ document.getElementById('btnOpenTable').addEventListener('click', () => {
   const hostName = document.getElementById('hostPlayerName').value.trim() || 'Quizmaster';
   const hostAvatar = document.getElementById('hostPlayerAvatar').value || '🎙️';
   const questionCount = document.getElementById('questionCountSelect').value;
-  const skinnamaOptions = {
-    intensity: document.getElementById('skinnamaIntensity').value,
-    randomOrder: document.getElementById('skinnamaRandomOrder').checked
-  };
 
   socket.emit('host:create_room', {
     hostOrigin: window.location.origin,
@@ -182,16 +164,14 @@ document.getElementById('btnOpenTable').addEventListener('click', () => {
     gameMode: selectedGameMode,
     categories: Array.from(selectedCategories),
     questionCount,
-    skinnamaOptions,
     hostName,
     hostAvatar
   });
 });
 
 // ==========================================
-// 2. HOSTING & LIVE GAME FLOW
+// 2. HOSTING & LIVE QUIZ FLOW
 // ==========================================
-
 socket.on('host:error', ({ message }) => {
   alert(message);
 });
@@ -245,6 +225,30 @@ document.getElementById('btnLeaveLobby').addEventListener('click', () => {
   window.location.reload();
 });
 
+document.getElementById('btnCopyPin').addEventListener('click', async () => {
+  if (!currentPin) return;
+  const btn = document.getElementById('btnCopyPin');
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(currentPin);
+    } else {
+      const tmp = document.createElement('textarea');
+      tmp.value = currentPin;
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.select();
+      document.execCommand('copy');
+      document.body.removeChild(tmp);
+    }
+    btn.textContent = '✅';
+    setTimeout(() => { btn.textContent = '📋'; }, 1500);
+  } catch {
+    btn.textContent = '❌';
+    setTimeout(() => { btn.textContent = '📋'; }, 1500);
+  }
+});
+
 // Host Joker toggle for pub mode
 const btnHostJoker = document.getElementById('btnHostJoker');
 btnHostJoker.addEventListener('click', () => {
@@ -262,7 +266,6 @@ window.submitHostAnswer = (idx) => {
 
   socket.emit('host:submit_answer', { answerIndex: idx, useJoker: hostJokerArmed });
 
-  // Update visual selection
   currentQuestionOptions.forEach((_, i) => {
     const el = document.getElementById(`hostOption_${i}`);
     if (el) {
@@ -277,7 +280,6 @@ window.submitHostAnswer = (idx) => {
   btnHostJoker.classList.add('hidden');
 };
 
-// Question phase
 socket.on('host:question', (data) => {
   clearInterval(countdownInterval);
   currentQuestionOptions = data.options;
@@ -337,12 +339,8 @@ socket.on('host:question', (data) => {
     const remainingSec = Math.ceil(remainingMs / 1000);
     timerEl.textContent = remainingSec;
     barEl.style.width = `${(remainingMs / totalMs) * 100}%`;
-    if (remainingSec <= 5) {
-      timerEl.classList.add('urgent');
-    }
-    if (remainingMs <= 0) {
-      clearInterval(countdownInterval);
-    }
+    if (remainingSec <= 5) timerEl.classList.add('urgent');
+    if (remainingMs <= 0) clearInterval(countdownInterval);
   }, 100);
 
   showView('question');
@@ -356,7 +354,6 @@ document.getElementById('btnEndQuestion').addEventListener('click', () => {
   socket.emit('host:end_question');
 });
 
-// Reveal phase
 socket.on('host:reveal', ({ correctIndex, counts, jokersPlayed, hostResult, isLastQuestion }) => {
   clearInterval(countdownInterval);
   hostAnsweredCurrent = true;
@@ -401,15 +398,10 @@ socket.on('host:reveal', ({ correctIndex, counts, jokersPlayed, hostResult, isLa
 
     badge.textContent = `${count} (${pct}%)`;
     badge.classList.remove('hidden');
-    if (bar) {
-      bar.style.width = `${pct}%`;
-    }
+    if (bar) bar.style.width = `${pct}%`;
 
-    if (idx === correctIndex) {
-      tile.classList.add('correct-highlight');
-    } else {
-      tile.classList.add('dimmed');
-    }
+    if (idx === correctIndex) tile.classList.add('correct-highlight');
+    else tile.classList.add('dimmed');
   });
 });
 
@@ -417,7 +409,6 @@ document.getElementById('btnShowLeaderboard').addEventListener('click', () => {
   socket.emit('host:show_leaderboard');
 });
 
-// Leaderboard phase
 socket.on('host:leaderboard', ({ questionIndex, totalQuestions, leaderboard }) => {
   document.getElementById('lbSubtitle').textContent = `Na vraag ${questionIndex + 1} van ${totalQuestions}`;
   document.getElementById('lbList').innerHTML = leaderboard
@@ -445,7 +436,6 @@ document.getElementById('btnNextQuestion').addEventListener('click', () => {
   socket.emit('host:next_question');
 });
 
-// Podium phase
 socket.on('host:podium', ({ quizTitle, leaderboard }) => {
   document.getElementById('podiumTitle').textContent = `${quizTitle}`;
   const medals = ['🥇', '🥈', '🥉'];
@@ -484,13 +474,6 @@ socket.on('host:podium', ({ quizTitle, leaderboard }) => {
 
 document.getElementById('btnBackToLibrary').addEventListener('click', () => {
   window.location.reload();
-});
-
-socket.on('skinnama:state', (state) => {
-  showView('skinnama');
-  window.renderSkinnama(views.skinnama, state, (action) => {
-    socket.emit('skinnama:action', action);
-  });
 });
 
 // Initial load

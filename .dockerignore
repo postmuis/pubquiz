@@ -7,3 +7,5 @@ data/*.db-shm
 .gitignore
 .env
 *.md
+docs/
+agent/

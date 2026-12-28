@@ -57,6 +57,51 @@ class GameManager {
     return room;
   }
 
+  updateLobbySettings(room, { mode, skinnamaOptions, hostName, hostAvatar } = {}) {
+    if (!room || room.state !== 'lobby') return null;
+
+    if (skinnamaOptions) {
+      room.skinnamaOptions = {
+        intensity: ['light', 'normal', 'heavy'].includes(skinnamaOptions.intensity) ? skinnamaOptions.intensity : (room.skinnamaOptions?.intensity || 'normal'),
+        randomOrder: skinnamaOptions.randomOrder !== undefined ? Boolean(skinnamaOptions.randomOrder) : (room.skinnamaOptions?.randomOrder !== false)
+      };
+      const intensityLabel = { light: 'Rustig', normal: 'Normaal', heavy: 'Zwaar' }[room.skinnamaOptions.intensity] || 'Normaal';
+      if (room.quiz) {
+        room.quiz.description = `Koninklijk partyspel • Intensiteit: ${intensityLabel} • Min. 3 spelers`;
+      }
+    }
+
+    if (mode === 'pub' || mode === 'livingroom') {
+      room.mode = mode;
+    }
+
+    const cleanName = String(hostName || 'Host').trim().slice(0, 24) || 'Host';
+    const cleanAvatar = hostAvatar || '👑';
+
+    if (room.mode === 'pub') {
+      if (!room.hostPlayerId || !room.players.has(room.hostPlayerId)) {
+        const joined = this.joinPlayer(room.pin, room.hostSocketId, cleanName, null, cleanAvatar, true);
+        if (joined.player) {
+          room.hostPlayerId = joined.player.id;
+        }
+      } else {
+        const hp = room.players.get(room.hostPlayerId);
+        hp.name = cleanName;
+        hp.avatar = cleanAvatar;
+      }
+    } else if (room.hostPlayerId) {
+      room.players.delete(room.hostPlayerId);
+      room.hostPlayerId = null;
+    }
+
+    return {
+      mode: room.mode,
+      skinnamaOptions: room.skinnamaOptions,
+      description: room.quiz?.description || '',
+      players: this.getPlayerList(room)
+    };
+  }
+
   getRoom(pin) {
     return this.rooms.get(String(pin || '').trim()) || null;
   }
@@ -436,6 +481,7 @@ class GameManager {
     room.state = 'skinnama';
     room.skinnama = new SkinnamaEngine({
       players: connectedPlayers,
+      screenMode: room.mode,
       randomOrder: room.skinnamaOptions?.randomOrder !== false,
       intensity: room.skinnamaOptions?.intensity || 'normal',
       onStateChange: () => this.broadcastSkinnamaState(room)
@@ -443,6 +489,35 @@ class GameManager {
 
     this.broadcastSkinnamaState(room);
     return true;
+  }
+
+  addBotPlayer(room) {
+    if (!room || room.state !== 'lobby') return null;
+    const BOT_NAMES = ['Bot Kees', 'Bot Truus', 'Bot Henk', 'Bot Bep', 'Bot Piet', 'Bot Ria', 'Bot Jan', 'Bot Ans'];
+    const BOT_AVATARS = ['🥨', '🦉', '🎯', '🦊', '🧀', '🎸', '🍺', '🏆'];
+    const existing = new Set(Array.from(room.players.values()).map((p) => p.name));
+    const idx = room.players.size;
+    const name = BOT_NAMES.find((n) => !existing.has(n)) || `Bot ${idx + 1}`;
+    const avatar = BOT_AVATARS[idx % BOT_AVATARS.length];
+
+    const bot = {
+      id: `bot-${crypto.randomUUID().slice(0, 8)}`,
+      socketId: null,
+      name,
+      avatar,
+      isHostPlayer: false,
+      isBot: true,
+      score: 0,
+      lastDelta: 0,
+      streak: 0,
+      jokerAvailable: true,
+      usedJokerCurrent: false,
+      answeredCurrent: false,
+      currentAnswerIndex: null,
+      connected: true
+    };
+    room.players.set(bot.id, bot);
+    return bot;
   }
 
   broadcastSkinnamaState(room) {
@@ -454,7 +529,7 @@ class GameManager {
     );
 
     for (const p of room.players.values()) {
-      if (!p.connected || p.isHostPlayer) continue;
+      if (!p.connected || p.isHostPlayer || !p.socketId) continue;
       this.io.to(p.socketId).emit(
         'skinnama:state',
         room.skinnama.getStateFor({ isHost: false, playerId: p.id })

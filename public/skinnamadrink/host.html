@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkinnamaDrink — Koninklijke Taverne</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/skinnama.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <a href="/" class="brand">👑 SkinnamaDrink <span class="brand-sub" style="background:rgba(183,28,28,0.28); border-color:rgba(183,28,28,0.65); color:#ff8a80;">Koninklijke Taverne</span></a>
+      <div id="topbarActions">
+        <a href="/" class="btn btn-secondary btn-sm">🎲 Spellendoos</a>
+      </div>
+    </div>
+
+    <!-- Background Music (loop) + Always-accessible Toggle Button -->
+    <audio id="skinnamaBgm" src="/audio/skinnama_theme.mp3" loop preload="auto"></audio>
+    <button id="btnToggleMusic" type="button" class="btn btn-secondary btn-sm sk-music-toggle" title="Zet geluid aan/uit" aria-label="Zet geluid aan/uit">🔊 Geluid aan</button>
+
+    <!-- Floating Debug Buttons (only visible on ?debug=1 during live SkinnamaDrink) -->
+    <div class="sk-debug-floating-bar">
+      <button id="btnPreviewMonarch" type="button" class="btn btn-secondary btn-sm hidden">👑 Monarch-view</button>
+      <button id="btnPreviewPlayer" type="button" class="btn btn-secondary btn-sm hidden">📱 Speler-view</button>
+      <button id="btnOpenDebugModal" type="button" class="btn btn-secondary btn-sm hidden">🛠️ Test-paneel</button>
+    </div>
+
+    <!-- 1. Direct SkinnamaDrink Lobby + Live Settings (geen tussenscherm!) -->
+    <section id="viewLobby">
+      <div class="lobby-layout">
+        <div class="card pin-box">
+          <div style="font-size:0.85rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; letter-spacing:0.08em;">Tafelcode</div>
+          <div style="display:flex; align-items:center; justify-content:center; gap:10px;">
+            <div id="lobbyPin" class="pin-code">......</div>
+            <button id="btnCopyPin" type="button" class="btn btn-secondary btn-sm" title="Kopieer tafelcode" aria-label="Kopieer tafelcode">📋</button>
+          </div>
+          <div class="qr-wrapper">
+            <img id="lobbyQr" alt="QR Code om aan te schuiven" />
+          </div>
+          <div id="lobbyJoinUrl" class="join-url">Tafel wordt geopend...</div>
+          <p style="font-size:0.85rem; color:var(--text-muted); margin-top:12px;">
+            👑 Minimaal <strong>3 spelers</strong> nodig om het koninkrijk te openen.
+          </p>
+          <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
+            <button id="btnStartGame" class="sk-btn sk-btn-AGGRESSION">👑 Open de Troon!</button>
+            <button id="btnDebugAddBot" type="button" class="btn btn-secondary btn-sm hidden">🤖 + Test-speler (Bot)</button>
+            <a href="/" class="btn btn-secondary btn-sm">← Terug naar Spellendoos</a>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:18px;">
+          <!-- Spelers aan tafel -->
+          <div class="card">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+              <div>
+                <div id="lobbyModeBadge" class="badge" style="margin-bottom:8px;">🛋️ Huiskamer-modus</div>
+                <h2 id="lobbyQuizTitle">👑 SkinnamaDrink</h2>
+                <p id="lobbyQuizMeta" style="color:var(--text-muted);">Koninklijk partyspel • Intensiteit: Normaal • Min. 3 spelers</p>
+              </div>
+              <div class="badge" style="font-size:0.9rem;">
+                <span id="lobbyPlayerCount">0</span> spelers aan tafel
+              </div>
+            </div>
+
+            <div id="lobbyPlayers" class="player-chips"></div>
+            <p id="lobbyEmptyHint" style="color:var(--text-muted); margin-top:18px;">
+              De taverne is geopend! Laat iedereen de QR-code scannen of de tafelcode invullen op hun telefoon.
+            </p>
+          </div>
+
+          <!-- Instellingen direct op de reeds geopende tafel -->
+          <div class="card">
+            <h3 style="font-size:1.12rem; margin-bottom:12px;">⚙️ Taverne-instellingen</h3>
+
+            <div class="mode-options-grid" style="margin-top:0;">
+              <button type="button" id="btnModeLivingroom" class="mode-option-btn active" style="padding:14px;">
+                <div class="mode-option-title" style="font-size:1rem;">🛋️ Huiskamer-modus</div>
+                <div class="mode-option-desc" style="font-size:0.84rem;">16:9 TV-scherm zonder knoppen. Spelers maken keuzes op hun telefoon.</div>
+              </button>
+
+              <button type="button" id="btnModePub" class="mode-option-btn" style="padding:14px;">
+                <div class="mode-option-title" style="font-size:1rem;">🍻 Kroeg-modus (Host speelt mee)</div>
+                <div class="mode-option-desc" style="font-size:0.84rem;">Iedereen speelt op zijn eigen telefoon, inclusief de host aan tafel.</div>
+              </button>
+            </div>
+
+            <div id="hostPlayerSetup" class="host-player-setup hidden" style="margin-top:14px;">
+              <div style="flex:1; min-width:180px;">
+                <label class="form-label" for="hostPlayerName">Jouw naam (als spelende host)</label>
+                <input id="hostPlayerName" class="input" type="text" maxlength="24" placeholder="Bijv. Koning Rémi" value="Host" />
+              </div>
+              <div style="min-width:140px;">
+                <label class="form-label" for="hostPlayerAvatar">Embleem</label>
+                <select id="hostPlayerAvatar" class="select">
+                  <option value="👑">👑 Kroon</option>
+                  <option value="🍺">🍺 Bier</option>
+                  <option value="🥨">🥨 Pretzel</option>
+                  <option value="🦉">🦉 Uil</option>
+                  <option value="🎯">🎯 Darts</option>
+                  <option value="🎸">🎸 Gitaar</option>
+                  <option value="🧀">🧀 Kaas</option>
+                  <option value="🦊">🦊 Vos</option>
+                  <option value="🏆">🏆 Beker</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center; margin-top:16px; padding-top:16px; border-top:1px dashed rgba(255,255,255,0.12);">
+              <div style="min-width:210px;">
+                <label class="form-label" for="skinnamaIntensity">Slokkenintensiteit</label>
+                <select id="skinnamaIntensity" class="select">
+                  <option value="light">Rustig (-1 slok)</option>
+                  <option value="normal" selected>Normaal (standaard)</option>
+                  <option value="heavy">Zwaar (+1 slok)</option>
+                </select>
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; margin-top:18px;">
+                <input id="skinnamaRandomOrder" type="checkbox" checked />
+                Willekeurige Skinnamarink-volgorde
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Live SkinnamaDrink Stage -->
+    <section id="viewSkinnama" class="hidden"></section>
+  </div>
+
+  <!-- Floating Debug Overlay (only active on /skinnamadrink/host?debug=1) -->
+  <div id="debugSkinnamaOverlay" class="sk-debug-overlay hidden">
+    <aside class="sk-debug-modal">
+      <div class="sk-debug-header">
+        <strong>🛠️ SkinnamaDrink Test-paneel</strong>
+        <button id="btnCloseDebugModal" type="button" class="btn btn-secondary btn-sm">✕ Sluiten</button>
+      </div>
+      <div class="sk-debug-body">
+        <div class="sk-debug-row">
+          <select id="debugEventSelect" class="select" style="flex:1; min-width:220px;">
+            <optgroup label="⚔️ Aanval">
+              <option value="DISTRIBUTE">Slokken Uitdelen</option>
+              <option value="MOST_LIKELY">Meest Waarschijnlijk</option>
+              <option value="ROCK_PAPER_DRINK">Steen, Papier, Zat</option>
+              <option value="LOSER">De Loser Aanwijzen</option>
+              <option value="PAYBACK">Wraak</option>
+              <option value="ELIMINATION">Eliminatie</option>
+            </optgroup>
+            <optgroup label="🤝 Politiek">
+              <option value="ALLIANCE">Alliantie Sluiten</option>
+              <option value="CURSE">Regel Opleggen</option>
+              <option value="COWBOY">Cowboy</option>
+              <option value="BLOOD_DEAL">De Bloeddeal</option>
+              <option value="MANDATE_EXTENSION">Het Eeuwige Bewind</option>
+            </optgroup>
+            <optgroup label="🔀 Strategie">
+              <option value="ALL_OR_NOTHING">Alles of Niets</option>
+            </optgroup>
+            <optgroup label="🎲 Minigames (Chaos)">
+              <option value="TIME_BOMB">De Tijdbom</option>
+              <option value="FUCK_THE_DEALER">Fuck the Dealer</option>
+              <option value="HIGHER_LOWER_TRAIN">Hoger / Lager Trein</option>
+              <option value="DILEMMA">Het Dilemma</option>
+            </optgroup>
+          </select>
+          <button id="btnDebugLaunchEvent" type="button" class="btn btn-primary btn-sm">▶ Start Event</button>
+        </div>
+
+        <div class="sk-debug-row">
+          <button type="button" class="btn btn-primary btn-sm" data-debug-act="GOTO_CHOICE">🃏 Keuzescherm</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="INC_PAYBACK">⚡ Incident: Payback</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="INC_BETRAYAL">💔 Incident: Verraad</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="REBELLION">🔥 Kansopstand</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="COURANT">🗞️ De Courant</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TAX">🍺 Belasting</button>
+        </div>
+
+        <div class="sk-debug-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_HOOGMOED">🔥 Toggle HOOGMOED</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_LOSER">🎯 Toggle Loser</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_ALLIANCE">🤝 Toggle Alliantie</button>
+          <button type="button" class="btn btn-accent btn-sm" data-debug-act="BOTS_ACT">🤖 Laat bots spelen / doorklikken</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Floating Phone Preview Overlay (Monarch-view / Speler-view on ?debug=1) -->
+  <div id="debugPhoneOverlay" class="sk-debug-overlay hidden">
+    <aside class="sk-phone-preview-shell">
+      <div class="sk-debug-header" style="margin-bottom:10px;">
+        <strong id="debugPhoneTitle">📱 Telefoon-weergave</strong>
+        <button id="btnClosePhoneModal" type="button" class="btn btn-secondary btn-sm">✕</button>
+      </div>
+      <select id="debugPhonePlayerSelect" class="select hidden" style="margin-bottom:10px;"></select>
+      <div id="debugPhoneContent" class="sk-phone-preview-screen"></div>
+    </aside>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/skinnamaUI.js"></script>
+  <script src="/js/skinnamaHost.js"></script>
+</body>
+</html>

@@ -22,8 +22,20 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+app.get('/kroegquiz/host', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'kroegquiz', 'host.html'));
+});
+
+app.get('/skinnamadrink/host', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'skinnamadrink', 'host.html'));
+});
+
+// Backwards-compatible redirect for old /host bookmarks
 app.get('/host', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'host.html'));
+  if (req.query.debug === '1') {
+    return res.redirect('/skinnamadrink/host?debug=1');
+  }
+  return res.redirect('/');
 });
 
 app.get('/play', (req, res) => {
@@ -73,7 +85,7 @@ app.get('/api/categories', (req, res) => {
 
 // Socket.IO real-time game logic
 io.on('connection', (socket) => {
-  socket.on('host:create_room', async ({ hostOrigin, mode, gameMode, categories, questionCount, skinnamaOptions, hostName, hostAvatar }) => {
+  socket.on('host:create_room', async ({ hostOrigin, mode, gameMode, categories, questionCount, skinnamaOptions, hostName, hostAvatar, debugAutoBots }) => {
     const cleanGameMode = GAME_MODE_LABELS[gameMode] ? gameMode : 'pubquiz';
     let dynamicQuiz;
 
@@ -117,6 +129,12 @@ io.on('connection', (socket) => {
       hostName,
       hostAvatar
     });
+
+    if (debugAutoBots) {
+      for (let i = 0; i < 8; i++) {
+        gameManager.addBotPlayer(room);
+      }
+    }
     const lanIp = getLanIp();
 
     // Prefer explicit PUBLIC_URL (useful in Docker), then non-localhost hostOrigin, then LAN IP
@@ -172,8 +190,77 @@ io.on('connection', (socket) => {
     gameManager.startQuestion(room, 0);
   });
 
+  socket.on('host:update_skinnama_settings', (settings) => {
+    const room = gameManager.getRoomByHost(socket.id);
+    if (!room || room.gameMode !== 'skinnamadrink' || room.state !== 'lobby') return;
+    const updated = gameManager.updateLobbySettings(room, settings);
+    if (updated) {
+      io.to(room.hostSocketId).emit('host:settings_updated', updated);
+      io.to(room.hostSocketId).emit('host:players_updated', {
+        players: updated.players,
+        connectedCount: gameManager.getConnectedPlayerCount(room)
+      });
+    }
+  });
+
   socket.on('skinnama:action', (action) => {
     gameManager.handleSkinnamaAction(socket.id, action);
+  });
+
+  // Debug / Test endpoints (only used by /host?debug=1)
+  socket.on('host:debug_add_bot', () => {
+    const room = gameManager.getRoomByHost(socket.id);
+    if (!room) return;
+    const bot = gameManager.addBotPlayer(room);
+    if (bot) {
+      io.to(room.hostSocketId).emit('host:players_updated', {
+        players: gameManager.getPlayerList(room),
+        connectedCount: gameManager.getConnectedPlayerCount(room)
+      });
+    }
+  });
+
+  socket.on('host:debug_skinnama', (action) => {
+    const room = gameManager.getRoomByHost(socket.id);
+    if (!room || !room.skinnama) return;
+    const res = room.skinnama.handleDebugAction(action);
+    if (res && res.changed) {
+      gameManager.broadcastSkinnamaState(room);
+    }
+  });
+
+  socket.on('host:debug_preview_state', ({ role, playerId }) => {
+    const room = gameManager.getRoomByHost(socket.id);
+    if (!room || !room.skinnama) return;
+    const eng = room.skinnama;
+    let targetId = playerId;
+    if (role === 'monarch') {
+      targetId = eng.activeMonarchId;
+    } else if (!targetId || !eng.getPlayer(targetId)) {
+      const nonMonarch = eng.players.find((p) => p.id !== eng.activeMonarchId);
+      targetId = nonMonarch ? nonMonarch.id : eng.activeMonarchId;
+    }
+    const targetPlayer = eng.getPlayer(targetId);
+    socket.emit('host:debug_preview_data', {
+      role,
+      player: targetPlayer ? { id: targetPlayer.id, name: targetPlayer.name, avatar: targetPlayer.avatar } : null,
+      players: eng.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        isMonarch: p.id === eng.activeMonarchId
+      })),
+      state: eng.getStateFor({ isHost: false, playerId: targetId })
+    });
+  });
+
+  socket.on('host:debug_act_as', ({ playerId, action }) => {
+    const room = gameManager.getRoomByHost(socket.id);
+    if (!room || !room.skinnama || !playerId) return;
+    const res = room.skinnama.handleAction({ isHost: false, playerId }, action);
+    if (res && res.changed) {
+      gameManager.broadcastSkinnamaState(room);
+    }
   });
 
   socket.on('host:end_question', () => {

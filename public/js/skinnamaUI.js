@@ -6,11 +6,51 @@
     { v: 13, l: 'Heer' }, { v: 14, l: 'Aas' }
   ];
 
-  // Ephemeral UI selection state for multi-click screens (RPS duelists, All-or-Nothing stake, Payback mult)
-  let rpsSelection = [];
+  // Ephemeral UI selection state for multi-click screens (All-or-Nothing stake, RPS phone move draft)
   let aonColor = 'RED';
   let aonStake = 0;
+  let rpsDraftMove = null;
   let lastExplodedKey = null;
+  let lastMandatePct = 0;
+  let lastDilemmaPct = 0;
+  let lastEnteredEventSig = null;
+  let lastChoiceDealSig = null;
+  let lastPlotEnterSig = null;
+
+  const RPS_META = {
+    ROCK: { icon: '✊', label: 'Steen' },
+    PAPER: { icon: '✋', label: 'Papier' },
+    SCISSORS: { icon: '✌️', label: 'Schaar' }
+  };
+
+  const CATEGORY_EMBLEMS = {
+    AGGRESSION: '/img/events/cat_aggression.jpg',
+    POLITICS: '/img/events/cat_politics.jpg',
+    STRATEGY: '/img/events/cat_strategy.jpg',
+    CHAOS: '/img/events/cat_chaos.jpg'
+  };
+
+  const EVENT_ART = {
+    DISTRIBUTE: '/img/events/event_distribute.jpg',
+    MOST_LIKELY: '/img/events/event_most_likely.jpg',
+    ROCK_PAPER_DRINK: '/img/events/event_rock_paper_drink.jpg',
+    LOSER: '/img/events/event_loser.jpg',
+    PAYBACK: '/img/events/event_payback.jpg',
+    ELIMINATION: '/img/events/event_elimination.jpg',
+    CURSE: '/img/events/event_curse.jpg',
+    COWBOY: '/img/events/event_cowboy.jpg',
+    BLOOD_DEAL: '/img/events/event_blood_deal.jpg',
+    MANDATE_EXTENSION: '/img/events/event_mandate_extension.jpg',
+    HIGHER_LOWER_TRAIN: '/img/events/event_higher_lower_train.jpg'
+  };
+
+  function renderCategoryEmblem(category, cls, fallbackIcon) {
+    const src = CATEGORY_EMBLEMS[category];
+    if (src) {
+      return `<img src="${src}" alt="${esc(category)}" class="${cls}" />`;
+    }
+    return `<span style="font-size:2.2rem;">${fallbackIcon || '👑'}</span>`;
+  }
 
   function esc(str) {
     return String(str ?? '')
@@ -21,13 +61,31 @@
       .replace(/'/g, '&#39;');
   }
 
+  function getPhaseStatusLabel(state) {
+    const stepNum = Math.min(state.eventStep + 1, state.maxEventsThisRound);
+    const total = state.maxEventsThisRound;
+    if (state.phase === 'throne_intro') return 'Troon';
+    if (state.phase === 'event_choice') return `Keuzemoment • Event ${stepNum}/${total}`;
+    if (state.phase === 'event_active') {
+      const cat = state.currentEvent?.category === 'CHAOS' ? 'Minigame' : state.currentEvent?.badge || 'Actie';
+      return `${cat} • Event ${stepNum}/${total}`;
+    }
+    if (state.phase === 'event_summary') return `Uitslag • Event ${stepNum}/${total}`;
+    if (state.phase === 'incident') return '🚨 Incident';
+    if (state.phase === 'rebellion') return '🔥 Kansopstand';
+    if (state.phase === 'round_recap') return '🗞️ De Courant';
+    if (state.phase === 'small_player_tax') return '🍺 Belasting';
+    if (state.phase === 'game_over') return '🏆 Eindstand';
+    return `Event ${stepNum}/${total}`;
+  }
+
   function renderStatusBar(state) {
     const monarch = state.activeMonarch;
     const pills = [];
     if (monarch) {
       pills.push(`<span class="sk-pill sk-pill-gold">👑 ${esc(monarch.avatar)} ${esc(monarch.name)}</span>`);
     }
-    pills.push(`<span class="sk-pill sk-pill-gold">Event ${Math.min(state.eventStep + 1, state.maxEventsThisRound)} / ${state.maxEventsThisRound}</span>`);
+    pills.push(`<span class="sk-pill sk-pill-gold">${esc(getPhaseStatusLabel(state))}</span>`);
     if (state.isMonarchDoubleDamageActive) {
       pills.push(`<span class="sk-pill sk-pill-jade">🔥 HOOGMOED (2×)</span>`);
     }
@@ -42,8 +100,11 @@
 
     return `
       <div class="sk-status-bar">
-        <div class="sk-pill-row">${pills.join('')}</div>
-        <span class="mono" style="font-size:0.8rem; color:var(--text-muted);">Monarch ${state.monarchIndex + 1}/${state.totalMonarchs}</span>
+        <div class="sk-pill-row">
+          ${state.isDisplayOnly ? '<span class="sk-tv-brand">👑 SkinnamaDrink</span>' : ''}
+          ${pills.join('')}
+        </div>
+        <span class="mono" style="font-size:0.9rem; color:var(--text-muted);">Monarch ${state.monarchIndex + 1}/${state.totalMonarchs}</span>
       </div>`;
   }
 
@@ -51,9 +112,11 @@
     const {
       disabledIds = [],
       selectedIds = [],
+      pickedId = null,
       allyLock = false,
       onClickAttr = '',
-      showSips = false
+      showSips = false,
+      displayOnly = false
     } = opts || {};
 
     return `
@@ -63,131 +126,346 @@
             const isAllyLocked = allyLock && p.isAlliedWithMonarch;
             const isDisabled = disabledIds.includes(p.id) || isAllyLocked;
             const isSelected = selectedIds.includes(p.id);
-            return `
-              <button
-                type="button"
-                class="sk-player-btn ${isSelected ? 'selected' : ''}"
-                ${isDisabled ? 'disabled' : ''}
-                ${!isDisabled && onClickAttr ? `data-sk-click="${onClickAttr}" data-pid="${esc(p.id)}"` : ''}
-              >
+            const isPicked = pickedId && p.id === pickedId;
+            const isDimmed = pickedId && p.id !== pickedId;
+            const extraClasses = `${isSelected ? 'selected' : ''} ${isPicked ? 'sk-player-picked' : ''} ${isDimmed ? 'sk-player-dimmed' : ''}`;
+            const inner = `
                 <span style="font-size:1.5rem;">${esc(p.avatar)}</span>
                 <span>${esc(p.name)}</span>
                 ${p.isLoser ? '<span class="sk-pill sk-pill-red" style="font-size:0.68rem;">2× Loser</span>' : ''}
                 ${isAllyLocked ? '<span class="sk-pill sk-pill-blue" style="font-size:0.68rem;">🤝 Bondgenoot</span>' : ''}
                 ${showSips ? `<span class="mono" style="font-size:0.78rem; color:var(--sk-gold);">${p.received} slokken</span>` : ''}
+            `;
+            if (displayOnly || pickedId) {
+              return `<div class="sk-player-btn ${extraClasses}" style="cursor:default; ${isAllyLocked && !isDimmed ? 'opacity:0.55;' : ''}">${inner}</div>`;
+            }
+            return `
+              <button
+                type="button"
+                class="sk-player-btn ${extraClasses}"
+                ${isDisabled ? 'disabled' : ''}
+                ${!isDisabled && onClickAttr ? `data-sk-click="${onClickAttr}" data-pid="${esc(p.id)}"` : ''}
+              >
+                ${inner}
               </button>`;
           })
           .join('')}
       </div>`;
   }
 
+  function renderInlineCallout(ev, can) {
+    if (ev.stage !== 'resolved' || !ev.calloutMain) return '';
+    return `
+      <div class="sk-inline-callout sk-callout-${ev.category}">
+        <div class="sk-inline-callout-main">${esc(ev.calloutMain)}</div>
+        ${ev.calloutSub ? `<div class="sk-inline-callout-sub">${esc(ev.calloutSub)}</div>` : ''}
+      </div>
+      ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="EVENT_CONTINUE">Volgend Event →</button>` : ''}`;
+  }
+
+  function renderEventHero(ev) {
+    if (!ev) return '';
+    const customArt = EVENT_ART[ev.key];
+    if (customArt) {
+      return `
+      <div class="sk-hero sk-hero-illustrated sk-hero-${ev.category}">
+        <img src="${customArt}" alt="${esc(ev.title)}" class="sk-hero-art-bg" />
+        <div class="sk-hero-copy">
+          <h2>${esc(ev.title)}</h2>
+          <p>${esc(ev.summary)}</p>
+        </div>
+      </div>`;
+    }
+    return `
+      <div class="sk-hero sk-hero-horizontal sk-hero-${ev.category}">
+        <div class="sk-hero-emblem-wrap">${renderCategoryEmblem(ev.category, 'sk-cat-emblem', ev.icon)}</div>
+        <div class="sk-hero-copy">
+          <h2>${esc(ev.title)}</h2>
+          <p>${esc(ev.summary)}</p>
+        </div>
+      </div>`;
+  }
+
   function renderActiveEvent(state) {
     const ev = state.currentEvent;
     const can = state.canControl;
-    const hero = `
-      <div class="sk-hero sk-hero-${ev.category}">
-        <div class="sk-hero-icon">${ev.icon}</div>
-        <div class="sk-subbadge" style="display:inline-block; margin-bottom:8px;">${esc(ev.badge)}</div>
-        <h2>${esc(ev.title)}</h2>
-        <p>${esc(ev.summary)}</p>
-      </div>`;
+    const displayOnly = Boolean(state.isDisplayOnly);
+    const hero = renderEventHero(ev);
 
-    // 1. DISTRIBUTE & MOST_LIKELY
-    if (ev.key === 'DISTRIBUTE' || ev.key === 'MOST_LIKELY') {
+    // 1. DISTRIBUTE (Merged selection + animated inline result!)
+    if (ev.key === 'DISTRIBUTE') {
+      const otherPlayers = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
+      const multiplierNote = isResolved && ev.effectiveSips > ev.baseSips
+        ? `Inclusief actieve verdubbelaar (basis: ${ev.baseSips})`
+        : 'Proost! 🍻';
+      return `
+        ${hero}
+        <div class="card">
+          <p style="margin-bottom:14px; font-weight:700; text-align:center;">
+            ${
+              isResolved
+                ? `${esc(state.activeMonarch?.name)} heeft gekozen!`
+                : can
+                  ? `Kies wie ${ev.baseSips} basisslokken krijgt:`
+                  : `Wachten tot ${esc(state.activeMonarch?.name)} een doelwit kiest...`
+            }
+          </p>
+          ${renderPlayerGrid(otherPlayers, {
+            allyLock: true,
+            displayOnly,
+            selectedIds: !isResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isResolved ? [] : otherPlayers.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
+          })}
+          ${!isResolved && can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button>` : ''}
+          ${
+            isResolved
+              ? `<div class="sk-inline-callout">
+                   <div class="sk-inline-callout-main">🍺 ${esc(ev.selectedTargetName)} drinkt ${ev.effectiveSips} ${ev.effectiveSips === 1 ? 'slok' : 'slokken'}!</div>
+                   <div class="sk-inline-callout-sub">${multiplierNote}</div>
+                 </div>
+                 ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="EVENT_CONTINUE">Volgend Event →</button>` : ''}`
+              : ''
+          }
+        </div>`;
+    }
+
+    // 1b. MOST_LIKELY
+    if (ev.key === 'MOST_LIKELY') {
       const promptBox = ev.prompt
         ? `<div class="card" style="text-align:center;"><h3 style="font-size:1.35rem;">"${esc(ev.prompt)}"</h3></div>`
         : '';
       const otherPlayers = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
       return `
         ${hero}
         ${promptBox}
         <div class="card">
           <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-            ${can ? `Kies wie ${ev.baseSips} basisslokken krijgt:` : `Wachten tot ${esc(state.activeMonarch?.name)} een doelwit kiest...`}
+            ${
+              isResolved
+                ? `${esc(state.activeMonarch?.name)} heeft gekozen!`
+                : can
+                  ? `Kies wie ${ev.baseSips} basisslokken krijgt:`
+                  : `Wachten tot ${esc(state.activeMonarch?.name)} een doelwit kiest...`
+            }
           </p>
           ${renderPlayerGrid(otherPlayers, {
             allyLock: true,
-            disabledIds: can ? [] : otherPlayers.map((p) => p.id),
-            onClickAttr: 'TARGET_EVENT'
+            displayOnly,
+            selectedIds: !isResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isResolved ? [] : otherPlayers.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
           })}
+          ${!isResolved && can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button>` : ''}
+          ${renderInlineCallout(ev, can)}
         </div>`;
     }
 
-    // 2. ROCK_PAPER_DRINK
+    // 2. ROCK_PAPER_DRINK (Real-time duelist pick + Phone RPS duel + Animated Scherm 2 reveal!)
     if (ev.key === 'ROCK_PAPER_DRINK') {
       if (ev.stage === 'pick_duelists') {
+        const picked = ev.duelists || [];
+        const otherPlayers = state.players.filter((p) => p.id !== state.activeMonarch?.id);
         return `
           ${hero}
           <div class="card">
             <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-              ${can ? `Kies 2 spelers die aan tafel Steen, Papier, Schaar spelen (${rpsSelection.length}/2):` : `Wachten tot ${esc(state.activeMonarch?.name)} 2 duellisten kiest...`}
+              ${
+                can
+                  ? `Kies 2 medespelers voor het duel (${picked.length}/2):`
+                  : `${esc(state.activeMonarch?.name)} kiest 2 duellisten (${picked.length}/2)...`
+              }
             </p>
-            ${renderPlayerGrid(state.players, {
-              selectedIds: rpsSelection,
-              disabledIds: can ? [] : state.players.map((p) => p.id),
+            ${renderPlayerGrid(otherPlayers, {
+              selectedIds: picked,
+              displayOnly,
+              disabledIds: can ? [] : otherPlayers.map((p) => p.id),
               onClickAttr: 'TOGGLE_RPS'
             })}
-            ${can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_RPS" ${rpsSelection.length !== 2 ? 'disabled' : ''}>Start Duel!</button>` : ''}
+            ${can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_RPS" ${picked.length !== 2 ? 'disabled' : ''}>✅ Bevestig & Start Duel!</button>` : ''}
           </div>`;
       }
-      const duelPlayers = state.players.filter((p) => ev.duelists.includes(p.id));
+
+      const [p1Id, p2Id] = ev.duelists || [];
+      const p1 = state.players.find((p) => p.id === p1Id);
+      const p2 = state.players.find((p) => p.id === p2Id);
+
+      if (ev.stage === 'choosing') {
+        const confirmed = ev.confirmedIds || [];
+        const p1Ready = confirmed.includes(p1Id);
+        const p2Ready = confirmed.includes(p2Id);
+        const isViewerDuelist = !displayOnly && state.viewerPlayerId && ev.duelists.includes(state.viewerPlayerId);
+
+        const movePickerHtml =
+          isViewerDuelist && !ev.myMove
+            ? `<div style="margin-top:18px; padding-top:16px; border-top:1px dashed var(--border);">
+                 <p style="font-weight:700; margin-bottom:10px;">Kies jouw zet en bevestig:</p>
+                 <div class="sk-rps-move-grid">
+                   ${['ROCK', 'PAPER', 'SCISSORS']
+                     .map(
+                       (m) => `<button type="button" class="sk-rps-move-btn ${rpsDraftMove === m ? 'selected' : ''}" data-sk-click="RPS_DRAFT_MOVE" data-move="${m}">
+                         <span style="font-size:2rem;">${RPS_META[m].icon}</span>
+                         <span>${RPS_META[m].label}</span>
+                       </button>`
+                     )
+                     .join('')}
+                 </div>
+                 <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="RPS_CONFIRM_MOVE" ${!rpsDraftMove ? 'disabled' : ''}>✅ Bevestig keuze</button>
+               </div>`
+            : isViewerDuelist && ev.myMove
+              ? `<p style="margin-top:14px; color:var(--sk-gold); font-weight:700;">✅ Jouw keuze (${RPS_META[ev.myMove].icon} ${RPS_META[ev.myMove].label}) is bevestigd! Wachten op de tegenstander...</p>`
+              : '';
+
+        return `
+          ${hero}
+          <div class="card" style="text-align:center;">
+            <p style="font-weight:700; margin-bottom:18px;">📱 Beide spelers maken nu hun keuze op hun telefoon!</p>
+            <div class="sk-rps-arena">
+              <div class="sk-rps-duelist ${p1Ready ? 'ready' : ''}">
+                <span style="font-size:2.4rem;">${esc(p1?.avatar)}</span>
+                <strong style="font-size:1.3rem;">${esc(p1?.name)}</strong>
+                <span class="sk-pill ${p1Ready ? 'sk-pill-jade' : 'sk-pill-gold'}">${p1Ready ? '✅ Keuze bevestigd!' : '⏳ Kiest op telefoon...'}</span>
+              </div>
+              <div class="sk-rps-vs">VS</div>
+              <div class="sk-rps-duelist ${p2Ready ? 'ready' : ''}">
+                <span style="font-size:2.4rem;">${esc(p2?.avatar)}</span>
+                <strong style="font-size:1.3rem;">${esc(p2?.name)}</strong>
+                <span class="sk-pill ${p2Ready ? 'sk-pill-jade' : 'sk-pill-gold'}">${p2Ready ? '✅ Keuze bevestigd!' : '⏳ Kiest op telefoon...'}</span>
+              </div>
+            </div>
+            ${movePickerHtml}
+          </div>`;
+      }
+
+      // stage === 'resolved' -> Reveal both moves + winner/tie right on Scherm 2!
+      const res = ev.result || {};
+      const m1 = RPS_META[res.moves?.[p1Id]] || { icon: '❓', label: '?' };
+      const m2 = RPS_META[res.moves?.[p2Id]] || { icon: '❓', label: '?' };
+      const p1Class = res.isTie ? 'tie' : res.winnerId === p1Id ? 'win' : 'lose';
+      const p2Class = res.isTie ? 'tie' : res.winnerId === p2Id ? 'win' : 'lose';
+
       return `
         ${hero}
         <div class="card" style="text-align:center;">
-          <h3 style="margin-bottom:10px;">${duelPlayers.map((p) => `${esc(p.avatar)} ${esc(p.name)}`).join(' ⚔️ ')}</h3>
-          <p style="color:var(--text-muted); margin-bottom:16px;">Speel aan tafel! Wie heeft er verloren en drinkt ${ev.baseSips} slokken?</p>
-          ${renderPlayerGrid(duelPlayers, {
-            disabledIds: can ? [] : duelPlayers.map((p) => p.id),
-            onClickAttr: 'RPS_LOSER'
-          })}
+          <div class="sk-rps-arena">
+            <div class="sk-rps-duelist ${p1Class}">
+              <span style="font-size:1.8rem;">${esc(p1?.avatar)} <strong>${esc(p1?.name)}</strong></span>
+              <div class="sk-rps-move-reveal">${m1.icon}</div>
+              <strong style="font-size:1.15rem;">${m1.label}</strong>
+              <span class="sk-pill ${p1Class === 'win' ? 'sk-pill-jade' : p1Class === 'tie' ? 'sk-pill-gold' : 'sk-pill-red'}">
+                ${p1Class === 'win' ? '🏆 WINNAAR' : p1Class === 'tie' ? '⚖️ 1 SLOK' : '🍺 VERLIEST'}
+              </span>
+            </div>
+            <div class="sk-rps-vs">VS</div>
+            <div class="sk-rps-duelist ${p2Class}">
+              <span style="font-size:1.8rem;">${esc(p2?.avatar)} <strong>${esc(p2?.name)}</strong></span>
+              <div class="sk-rps-move-reveal">${m2.icon}</div>
+              <strong style="font-size:1.15rem;">${m2.label}</strong>
+              <span class="sk-pill ${p2Class === 'win' ? 'sk-pill-jade' : p2Class === 'tie' ? 'sk-pill-gold' : 'sk-pill-red'}">
+                ${p2Class === 'win' ? '🏆 WINNAAR' : p2Class === 'tie' ? '⚖️ 1 SLOK' : '🍺 VERLIEST'}
+              </span>
+            </div>
+          </div>
+          <div class="sk-inline-callout">
+            <div class="sk-inline-callout-main">${esc(res.calloutMain)}</div>
+            ${res.calloutSub ? `<div class="sk-inline-callout-sub">${esc(res.calloutSub)}</div>` : ''}
+          </div>
+          ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="EVENT_CONTINUE">Volgend Event →</button>` : ''}
         </div>`;
     }
 
     // 3. LOSER
     if (ev.key === 'LOSER') {
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
+      const otherPlayers = state.players.filter((p) => p.id !== state.activeMonarch?.id);
       return `
         ${hero}
         <div class="card">
           <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-            ${can ? 'Wijs De Loser aan (2× slokken als ontvanger én gever):' : `Wachten tot ${esc(state.activeMonarch?.name)} De Loser kiest...`}
+            ${
+              isResolved
+                ? 'De nieuwe Loser is aangewezen!'
+                : can
+                  ? 'Wijs De Loser aan (2× slokken als ontvanger én gever):'
+                  : `Wachten tot ${esc(state.activeMonarch?.name)} De Loser kiest...`
+            }
           </p>
-          ${renderPlayerGrid(state.players, {
-            disabledIds: can ? [] : state.players.map((p) => p.id),
-            onClickAttr: 'TARGET_EVENT'
+          ${renderPlayerGrid(otherPlayers, {
+            displayOnly,
+            selectedIds: !isResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isResolved ? [] : otherPlayers.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
           })}
+          ${!isResolved && can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig De Loser</button>` : ''}
+          ${renderInlineCallout(ev, can)}
         </div>`;
     }
 
-    // 4. PAYBACK
+    // 4. PAYBACK (Wraak — 1 scherm met live speler & 1x/2x straf selectie + bevestig + inline spotlight!)
     if (ev.key === 'PAYBACK') {
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
+      const selectedCand = ev.candidates.find((c) => c.playerId === (isResolved ? ev.selectedTargetId : ev.draftTargetId));
+      const curMult = ev.draftMultiplier === 2 ? 2 : 1;
+      const previewSips = selectedCand ? selectedCand.maxSip * curMult : 0;
+
+      const candGridHtml = `
+        <div class="sk-player-grid">
+          ${ev.candidates
+            .map((c) => {
+              const isSelected = !isResolved && ev.draftTargetId === c.playerId;
+              const isPicked = isResolved && ev.selectedTargetId === c.playerId;
+              const isDimmed = isResolved && ev.selectedTargetId !== c.playerId;
+              const cls = `sk-player-btn ${isSelected ? 'selected' : ''} ${isPicked ? 'sk-player-picked' : ''} ${isDimmed ? 'sk-player-dimmed' : ''}`;
+              const inner = `
+                <span style="font-size:1.5rem;">${esc(c.avatar || '🍺')}</span>
+                <span>${esc(c.name)}</span>
+                <span class="sk-pill sk-pill-red" style="font-size:0.72rem;">Schuld: ${c.maxSip}</span>
+              `;
+              if (displayOnly || isResolved || !can) {
+                return `<div class="${cls}" style="cursor:default;">${inner}</div>`;
+              }
+              return `<button type="button" class="${cls}" data-sk-click="PAYBACK_TARGET" data-pid="${esc(c.playerId)}">${inner}</button>`;
+            })
+            .join('')}
+        </div>`;
+
+      const multRowHtml = !isResolved
+        ? `<div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin-top:16px;">
+             ${
+               can
+                 ? `<button type="button" class="btn ${curMult === 1 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="PAYBACK_MULT" data-mult="1">1× Straf (${selectedCand ? selectedCand.maxSip : '?'} slokken)</button>
+                    <button type="button" class="btn ${curMult === 2 ? 'btn-primary' : 'btn-secondary'}" style="${curMult === 2 ? 'background:var(--sk-aggression); color:#fff;' : ''}" data-sk-click="PAYBACK_MULT" data-mult="2">2× Straf (${selectedCand ? selectedCand.maxSip * 2 : '?'} slokken)</button>`
+                 : `<span class="sk-pill ${curMult === 2 ? 'sk-pill-red' : 'sk-pill-gold'}" style="font-size:1rem; padding:8px 16px;">
+                      Huidige inzet: ${selectedCand ? `${esc(selectedCand.name)} • ${curMult}× (${previewSips} slokken)` : 'Nog niemand gekozen'}
+                    </span>`
+             }
+           </div>
+           ${can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="PAYBACK_CONFIRM" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig Wraak (${previewSips} slokken)</button>` : ''}`
+        : renderInlineCallout(ev, can);
+
       return `
         ${hero}
-        <div class="card">
-          <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-            ${can ? 'Kies van wie je vergelding eist (1× of 2×):' : `${esc(state.activeMonarch?.name)} kiest een doelwit voor bloedwraak...`}
+        <div class="card" style="text-align:center;">
+          <p style="margin-bottom:14px; font-weight:700;">
+            ${
+              isResolved
+                ? 'De wraak is voltrokken!'
+                : can
+                  ? 'Kies op wie je wraak neemt en bepaal de straf (1× of 2×):'
+                  : `${esc(state.activeMonarch?.name)} kiest een doelwit en straf voor Wraak...`
+            }
           </p>
-          <div style="display:flex; flex-direction:column; gap:10px;">
-            ${ev.candidates
-              .map(
-                (c) => `
-                <div class="leaderboard-row" style="flex-wrap:wrap; gap:10px;">
-                  <span>⚡ <strong>${esc(c.name)}</strong> (hoogste schuld: ${c.maxSip} slokken)</span>
-                  ${
-                    can
-                      ? `<div style="display:flex; gap:8px;">
-                          <button type="button" class="btn btn-danger btn-sm" data-sk-click="PAYBACK_EXEC" data-pid="${esc(c.playerId)}" data-mult="1">1× (${c.maxSip})</button>
-                          <button type="button" class="btn btn-primary btn-sm" style="background:var(--sk-aggression); color:#fff;" data-sk-click="PAYBACK_EXEC" data-pid="${esc(c.playerId)}" data-mult="2">2× (${c.maxSip * 2})</button>
-                        </div>`
-                      : ''
-                  }
-                </div>`
-              )
-              .join('')}
-          </div>
+          ${candGridHtml}
+          ${multRowHtml}
         </div>`;
     }
 
-    // 5. ELIMINATION (Kroonroof)
+    // 5. ELIMINATION (Scherm 1: Live selectie + bevestig -> delay -> Scherm 2: Challenge reveal + winnaar + inline straf!)
     if (ev.key === 'ELIMINATION') {
       if (ev.stage === 'pick_target') {
         const eligible = state.players.filter((p) => ev.eligibleTargetIds.includes(p.id));
@@ -195,28 +473,55 @@
           ${hero}
           <div class="card">
             <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-              ${can ? 'Kies welke toekomstige Skinnamarink je uitdaagt voor Kroonroof:' : `${esc(state.activeMonarch?.name)} kiest een slachtoffer voor de Kroonroof...`}
+              ${can ? 'Kies welke toekomstige Skinnamarink je uitdaagt voor Eliminatie:' : `${esc(state.activeMonarch?.name)} kiest een doelwit voor Eliminatie...`}
             </p>
             ${renderPlayerGrid(eligible, {
+              displayOnly,
+              selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [],
               disabledIds: can ? [] : eligible.map((p) => p.id),
-              onClickAttr: 'TARGET_EVENT'
+              onClickAttr: 'SELECT_TARGET_EVENT'
             })}
+            ${can ? `<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig uitdager</button>` : ''}
           </div>`;
       }
+
       const target = state.players.find((p) => p.id === ev.targetId);
+      const monarch = state.activeMonarch;
+      const isResolved = ev.stage === 'resolved';
+      const monarchClass = isResolved ? (ev.monarchWon ? 'win' : 'lose') : '';
+      const targetClass = isResolved ? (!ev.monarchWon ? 'win' : 'lose') : '';
+
       return `
         ${hero}
         <div class="card" style="text-align:center;">
-          <div class="sk-pill sk-pill-purple" style="margin-bottom:10px;">👑 DUEL OM DE KROON</div>
-          <h3 style="margin-bottom:10px;">${esc(state.activeMonarch?.name)} ⚔️ ${esc(target?.name)}</h3>
-          <p style="font-size:1.1rem; margin-bottom:18px;">"${esc(ev.prompt)}"</p>
+          <div class="sk-rps-arena" style="margin-bottom:16px;">
+            <div class="sk-rps-duelist ${monarchClass}">
+              <span style="font-size:2rem;">${esc(monarch?.avatar)}</span>
+              <strong>👑 ${esc(monarch?.name)}</strong>
+              ${isResolved ? `<span class="sk-pill ${ev.monarchWon ? 'sk-pill-jade' : 'sk-pill-red'}">${ev.monarchWon ? '🏆 WINT' : '🤡 5 SLOKKEN'}</span>` : ''}
+            </div>
+            <div class="sk-rps-vs">⚔️</div>
+            <div class="sk-rps-duelist ${targetClass}">
+              <span style="font-size:2rem;">${esc(target?.avatar)}</span>
+              <strong>🛡️ ${esc(target?.name)}</strong>
+              ${isResolved ? `<span class="sk-pill ${!ev.monarchWon ? 'sk-pill-jade' : 'sk-pill-red'}">${!ev.monarchWon ? '🏆 BEHOUDT TROON' : '💀 GEËLIMINEERD'}</span>` : ''}
+            </div>
+          </div>
+
+          <div class="sk-inline-callout" style="margin-top:0; margin-bottom:16px; animation-delay:0s;">
+            <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.1em; color:var(--sk-gold); font-weight:800; margin-bottom:4px;">👑 DE CHALLENGE</div>
+            <div class="sk-inline-callout-main" style="font-size:clamp(1.2rem, 2.4vh, 1.85rem);">"${esc(ev.prompt)}"</div>
+          </div>
+
           ${
-            can
-              ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-                  <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="ELIM_WINNER" data-winner="MONARCH">👑 ${esc(state.activeMonarch?.name)} wint!</button>
-                  <button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="ELIM_WINNER" data-winner="CHALLENGER">🛡️ ${esc(target?.name)} wint!</button>
-                </div>`
-              : `<p style="color:var(--text-muted);">Speel het duel aan tafel!</p>`
+            !isResolved
+              ? can
+                ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                     <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="ELIM_WINNER" data-winner="MONARCH">👑 ${esc(monarch?.name)} wint!</button>
+                     <button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="ELIM_WINNER" data-winner="CHALLENGER">🛡️ ${esc(target?.name)} wint!</button>
+                   </div>`
+                : `<p style="color:var(--text-muted);">Speel het duel aan tafel! ${esc(monarch?.name)} geeft straks de winnaar aan.</p>`
+              : renderInlineCallout(ev, can)
           }
         </div>`;
     }
@@ -224,136 +529,287 @@
     // 6. ALLIANCE
     if (ev.key === 'ALLIANCE') {
       const eligible = state.players.filter((p) => ev.eligibleTargetIds.includes(p.id));
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
       return `
         ${hero}
         <div class="card">
           <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-            ${can ? 'Kies met welke toekomstige Skinnamarink je een alliantie sluit:' : `${esc(state.activeMonarch?.name)} zoekt een bondgenoot...`}
+            ${
+              isResolved
+                ? 'Vredesverdrag gesloten!'
+                : can
+                  ? 'Kies met welke toekomstige Skinnamarink je een alliantie sluit:'
+                  : `${esc(state.activeMonarch?.name)} zoekt een bondgenoot...`
+            }
           </p>
           ${renderPlayerGrid(eligible, {
-            disabledIds: can ? [] : eligible.map((p) => p.id),
-            onClickAttr: 'TARGET_EVENT'
+            displayOnly,
+            selectedIds: !isResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isResolved ? [] : eligible.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
           })}
+          ${!isResolved && can ? `<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig alliantie</button>` : ''}
+          ${renderInlineCallout(ev, can)}
         </div>`;
     }
 
     // 7. CURSE & COWBOY
     if (ev.key === 'CURSE' || ev.key === 'COWBOY') {
+      const isResolved = ev.stage === 'resolved' && ev.selectedTargetId;
+      const candidatePlayers = ev.key === 'CURSE'
+        ? state.players.filter((p) => p.id !== state.activeMonarch?.id)
+        : state.players;
       return `
         ${hero}
         ${ev.prompt ? `<div class="card" style="text-align:center;"><h3 style="font-size:1.3rem;">📜 "${esc(ev.prompt)}"</h3></div>` : ''}
         <div class="card">
           <p style="margin-bottom:14px; font-weight:700; text-align:center;">
             ${
-              ev.key === 'CURSE'
-                ? can
-                  ? 'Aan wie leg je deze regel op?'
-                  : `${esc(state.activeMonarch?.name)} kiest wie deze regel krijgt...`
-                : can
-                  ? 'Tel af: 3, 2, 1... PANG! Wie kreeg de meeste vingerpistolen?'
-                  : 'Tel af: 3, 2, 1... PANG! Richt tegelijk op 2 spelers!'
+              isResolved
+                ? ev.key === 'CURSE'
+                  ? 'Nieuwe regel van kracht!'
+                  : 'Het referendum heeft gesproken!'
+                : ev.key === 'CURSE'
+                  ? can
+                    ? 'Aan wie leg je deze regel op?'
+                    : `${esc(state.activeMonarch?.name)} kiest wie deze regel krijgt...`
+                  : can
+                    ? 'Tel af: 3, 2, 1... PANG! Wie kreeg de meeste vingerpistolen?'
+                    : 'Tel af: 3, 2, 1... PANG! Richt tegelijk op 2 spelers!'
             }
           </p>
-          ${renderPlayerGrid(state.players, {
-            disabledIds: can ? [] : state.players.map((p) => p.id),
-            onClickAttr: 'TARGET_EVENT'
+          ${renderPlayerGrid(candidatePlayers, {
+            displayOnly,
+            selectedIds: !isResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isResolved ? [] : candidatePlayers.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
           })}
+          ${!isResolved && can ? `<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button>` : ''}
+          ${renderInlineCallout(ev, can)}
         </div>`;
     }
 
-    // 8. BLOOD_DEAL
+    // 8. BLOOD_DEAL (Scherm 1: Monarch kiest & bevestigt slokken -> Scherm 2: Slachtoffer kiest vergelding & Monarch bevestigt!)
     if (ev.key === 'BLOOD_DEAL') {
-      if (ev.stage === 'pick_victim') {
+      if (ev.stage === 'pick_victim' || ev.stage === 'victim_drinking') {
         const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+        const isDrinking = ev.stage === 'victim_drinking';
+        const victim = state.players.find((p) => p.id === ev.victimId);
         return `
           ${hero}
           <div class="card">
             <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-              ${can ? `Kies wie ${ev.stakeSips} inzet-slokken drinkt (en daarna ${ev.revengeSips} mag uitdelen):` : `${esc(state.activeMonarch?.name)} kiest een slachtoffer voor de Bloeddeal...`}
+              ${
+                isDrinking
+                  ? `🩸 Bloeddeal gesloten met ${esc(victim?.name)}!`
+                  : can
+                    ? `Kies met wie je de Bloeddeal aangaat (${ev.stakeSips} inzet-slokken):`
+                    : `${esc(state.activeMonarch?.name)} kiest een slachtoffer voor de Bloeddeal...`
+              }
             </p>
             ${renderPlayerGrid(others, {
               allyLock: true,
-              disabledIds: can ? [] : others.map((p) => p.id),
-              onClickAttr: 'TARGET_EVENT'
+              displayOnly,
+              selectedIds: !isDrinking && ev.draftVictimId ? [ev.draftVictimId] : [],
+              pickedId: isDrinking ? ev.victimId : null,
+              disabledIds: can && !isDrinking ? [] : others.map((p) => p.id),
+              onClickAttr: 'BD_SELECT_VICTIM'
             })}
+            ${
+              !isDrinking && can
+                ? `<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:16px;" data-sk-click="BD_CONFIRM_VICTIM" ${!ev.draftVictimId ? 'disabled' : ''}>✅ Bevestig Bloeddeal</button>`
+                : ''
+            }
+            ${
+              isDrinking
+                ? `<div class="sk-inline-callout sk-callout-POLITICS">
+                     <div class="sk-inline-callout-main">🍺 ${esc(victim?.name)} drinkt ${ev.paidSips} ${ev.paidSips === 1 ? 'inzet-slok' : 'inzet-slokken'}!</div>
+                     <div class="sk-inline-callout-sub">Zodra de slokken op zijn mag ${esc(victim?.name)} ${ev.revengeSips} vergeldingsslokken uitdelen!</div>
+                   </div>
+                   ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="BD_VICTIM_DRANK">✅ Slokken gedronken → Naar vergelding</button>` : ''}`
+                : ''
+            }
           </div>`;
       }
+
+      // Scherm 2: pick_revenge -> revenge_drinking
       const victim = state.players.find((p) => p.id === ev.victimId);
-      const canRevenge = state.isHost || state.viewerPlayerId === ev.victimId || state.isMonarch;
       const targets = state.players.filter((p) => p.id !== ev.victimId);
+      const isRevengeDrinking = ev.stage === 'revenge_drinking';
+      const revTarget = state.players.find((p) => p.id === ev.revengeTargetId);
+      const canPickRevenge = !displayOnly && !isRevengeDrinking && (state.viewerPlayerId === ev.victimId || (state.screenMode === 'pub' && state.isHost));
+
       return `
         ${hero}
         <div class="card">
           <p style="margin-bottom:14px; font-weight:700; text-align:center;">
-            🩸 ${esc(victim?.name)} nam ${ev.paidSips} slokken! Kies aan wie ${ev.revengeSips} vergeldingsslokken gaan:
+            ${
+              isRevengeDrinking
+                ? `🩸 ${esc(victim?.name)} slaat terug!`
+                : `🩸 ${esc(victim?.name)} mag nu iemand aanwijzen voor ${ev.revengeSips} vergeldingsslokken (ook de Skinnamarink!)`
+            }
           </p>
           ${renderPlayerGrid(targets, {
-            disabledIds: canRevenge ? [] : targets.map((p) => p.id),
-            onClickAttr: 'TARGET_EVENT'
+            displayOnly,
+            selectedIds: !isRevengeDrinking && ev.draftRevengeId ? [ev.draftRevengeId] : [],
+            pickedId: isRevengeDrinking ? ev.revengeTargetId : null,
+            disabledIds: canPickRevenge ? [] : targets.map((p) => p.id),
+            onClickAttr: 'BD_SELECT_REVENGE'
           })}
-        </div>`;
-    }
-
-    // 9. MANDATE_EXTENSION (Live anonymous voting on phones!)
-    if (ev.key === 'MANDATE_EXTENSION') {
-      const isVoter = state.viewerPlayerId && ev.eligibleVoterIds.includes(state.viewerPlayerId);
-      const isAlly = state.viewerPlayerId && state.viewerPlayerId === ev.allyId;
-      return `
-        ${hero}
-        <div class="card" style="text-align:center;">
-          <p style="margin-bottom:12px; font-weight:700;">Anonieme stemming: ${ev.votedCount} / ${ev.eligibleVoterIds.length} stemmen binnen</p>
           ${
-            isVoter && !ev.myVote
-              ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
-                  <button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_VOTE" data-vote="KEEP">👑 LAAT REGEREN</button>
-                  <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="MANDATE_VOTE" data-vote="DEPOSE" ${isAlly ? 'disabled' : ''}>
-                    ${isAlly ? '🔒 BONDGENOOT' : '⚔️ ZET AF'}
-                  </button>
-                </div>`
-              : isVoter && ev.myVote
-                ? `<p style="color:var(--sk-gold); font-weight:700;">✅ Jouw anonieme stem is uitgebracht! Wachten op de rest...</p>`
-                : `<p style="color:var(--text-muted);">De spelers stemmen nu anoniem op hun telefoon...</p>`
+            canPickRevenge
+              ? `<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:16px;" data-sk-click="BD_CONFIRM_REVENGE" ${!ev.draftRevengeId ? 'disabled' : ''}>✅ Bevestig vergelding</button>`
+              : ''
           }
-          ${can ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:18px;" data-sk-click="MANDATE_CLOSE">Stemming afsluiten</button>` : ''}
+          ${
+            isRevengeDrinking
+              ? `<div class="sk-inline-callout sk-callout-POLITICS">
+                   <div class="sk-inline-callout-main">🍺 ${esc(revTarget?.name)} drinkt ${ev.revengePaidSips} vergeldingsslokken!</div>
+                   <div class="sk-inline-callout-sub">${esc(victim?.name)} heeft de Bloeddeal verzilverd!</div>
+                 </div>
+                 ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="BD_REVENGE_DRANK">✅ Slokken gedronken → Volgend Event</button>` : ''}`
+              : ''
+          }
         </div>`;
     }
 
-    // 10. ALL_OR_NOTHING (Strategy - Event 1)
-    if (ev.key === 'ALL_OR_NOTHING') {
-      if (ev.stage === 'setup') {
-        const pct = aonStake === 2 ? 75 : aonStake === 1 ? 62 : 50;
+    // 9. MANDATE_EXTENSION (1 scherm: Open stemming -> 1 stemmenbalk -> 0.8s delay -> splitst in 2 balken + bevestiging!)
+    if (ev.key === 'MANDATE_EXTENSION') {
+      const totalVoters = Math.max(1, state.players.length);
+      const votedPct = Math.round(((ev.votedCount || 0) / totalVoters) * 100);
+      const isVoter = !displayOnly && state.viewerPlayerId && ev.eligibleVoterIds.includes(state.viewerPlayerId);
+      const isAlly = state.viewerPlayerId && state.viewerPlayerId === ev.allyId;
+
+      if (ev.stage === 'ready') {
+        lastMandatePct = 0;
         return `
           ${hero}
           <div class="card" style="text-align:center;">
-            ${
-              can
-                ? `
-                  <p style="font-weight:700; margin-bottom:10px;">1. Kies kleur:</p>
-                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:16px;">
-                    <button type="button" class="sk-btn ${aonColor === 'RED' ? 'sk-btn-AGGRESSION' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="RED">♥ ♦ ROOD</button>
-                    <button type="button" class="sk-btn ${aonColor === 'BLACK' ? 'sk-btn-GENERAL' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="BLACK">♠ ♣ ZWART</button>
-                  </div>
-                  <p style="font-weight:700; margin-bottom:10px;">2. Optionele inzet-slokken (winstkans: ${pct}%):</p>
-                  <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:18px;">
-                    <button type="button" class="btn ${aonStake === 0 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="0">0 slokken (50%)</button>
-                    <button type="button" class="btn ${aonStake === 1 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="1">1 slok (62%)</button>
-                    <button type="button" class="btn ${aonStake === 2 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="2">2 slokken (75%)</button>
-                  </div>
-                  <button type="button" class="sk-btn sk-btn-STRATEGY" data-sk-click="AON_DRAW">🎴 TREK DE KAART!</button>
-                `
-                : `<p style="color:var(--text-muted);">${esc(state.activeMonarch?.name)} bepaalt kleur en inzet voor Alles of Niets...</p>`
-            }
+            <p style="font-weight:700; margin-bottom:8px;">
+              ${can ? 'Open de anonieme stemming om een extra event aan de macht te blijven!' : `${esc(state.activeMonarch?.name)} opent zo de anonieme stemming...`}
+            </p>
+            <p style="font-size:0.9rem; color:var(--sk-gold); margin-bottom:16px;">👑 ${esc(state.activeMonarch?.name)} stemt automatisch VOOR (1 stem voorsprong).</p>
+            ${can ? `<button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_OPEN">🗳️ Open de stemming</button>` : ''}
           </div>`;
       }
+
+      if (ev.stage === 'voting' || ev.stage === 'counting') {
+        const isCounting = ev.stage === 'counting';
+        const targetPct = isCounting ? 100 : votedPct;
+        const startPct = Math.min(lastMandatePct, targetPct);
+        lastMandatePct = targetPct;
+        return `
+          ${hero}
+          <div class="card" style="text-align:center;">
+            <p style="font-weight:800; font-size:1.15rem; margin-bottom:8px;">
+              ${isCounting ? '🗳️ Alle stemmen zijn binnen! De uitslag wordt onthuld...' : `Anonieme stemming: ${ev.votedCount} / ${totalVoters} stemmen binnen (incl. 👑 Skinnamarink)`}
+            </p>
+            <div class="sk-mandate-progress-wrap">
+              <div class="sk-mandate-bar-track">
+                <div class="sk-mandate-bar-fill ${isCounting ? 'counting' : ''}" style="width:${startPct}%;" data-animate-width="${targetPct}"></div>
+              </div>
+            </div>
+            ${
+              !isCounting && isVoter && !ev.myVote
+                ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:18px;">
+                    <button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_VOTE" data-vote="KEEP">👑 LAAT REGEREN</button>
+                    <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="MANDATE_VOTE" data-vote="DEPOSE" ${isAlly ? 'disabled' : ''}>
+                      ${isAlly ? '🔒 BONDGENOOT' : '⚔️ ZET AF'}
+                    </button>
+                  </div>`
+                : !isCounting && isVoter && ev.myVote
+                  ? `<p style="color:var(--sk-gold); font-weight:700; margin-top:14px;">✅ Jouw anonieme stem is uitgebracht! Wachten op de rest...</p>`
+                  : !isCounting
+                    ? `<p style="color:var(--text-muted); margin-top:12px;">Spelers stemmen nu anoniem op hun telefoon...</p>`
+                    : ''
+            }
+            ${!isCounting && can ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:16px;" data-sk-click="MANDATE_CLOSE">Stemming vroegtijdig sluiten</button>` : ''}
+          </div>`;
+      }
+
+      // stage === 'resolved' -> Split bar animation + inline confirmation!
+      const res = ev.result || {};
       return `
         ${hero}
         <div class="card" style="text-align:center;">
+          <div class="sk-mandate-split-wrap">
+            <div style="display:flex; justify-content:space-between; font-weight:800; font-size:1.1rem;">
+              <span style="color:#82b1ff;">👑 LAAT REGEREN: ${res.keepCount} (${res.keepPct}%)</span>
+              <span style="color:#ff8a80;">⚔️ ZET AF: ${res.deposeCount} (${res.deposePct}%)</span>
+            </div>
+            <div class="sk-mandate-split-bar">
+              <div class="sk-mandate-split-left" data-animate-width="${res.keepPct}">${res.keepPct >= 15 ? `${res.keepPct}%` : ''}</div>
+              <div class="sk-mandate-split-right" data-animate-width="${res.deposePct}">${res.deposePct >= 15 ? `${res.deposePct}%` : ''}</div>
+            </div>
+          </div>
+          <div class="sk-inline-callout ${res.approved ? 'sk-callout-POLITICS' : ''}">
+            <div class="sk-inline-callout-main">${esc(res.calloutMain)}</div>
+            <div class="sk-inline-callout-sub">${esc(res.calloutSub)}</div>
+          </div>
+          ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="EVENT_CONTINUE">Volgend Event →</button>` : ''}
+        </div>`;
+    }
+
+    // 10. ALL_OR_NOTHING (Scherm 1: Live realtime kleur & inzet -> Scherm 2: 3D flip + bevestiging op 1 scherm!)
+    if (ev.key === 'ALL_OR_NOTHING') {
+      const curColor = ev.draftColor || 'RED';
+      const curStake = ev.draftStake ?? 0;
+      const curChance = ev.winChanceLabel || '50%';
+
+      if (ev.stage === 'setup') {
+        const stakeChoices = [
+          { s: 0, label: '0 slokken', pct: '50%' },
+          { s: 1, label: '1 slok', pct: '55%' },
+          { s: 2, label: '2 slokken', pct: '62,5%' }
+        ];
+        return `
+          ${hero}
+          <div class="card" style="text-align:center;">
+            <p style="font-weight:700; margin-bottom:14px;">
+              ${can ? 'Kies kleur en optionele inzet-slokken:' : `${esc(state.activeMonarch?.name)} bepaalt kleur en inzet...`}
+            </p>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; max-width:640px; margin-left:auto; margin-right:auto;">
+              ${
+                can
+                  ? `<button type="button" class="sk-btn ${curColor === 'RED' ? 'sk-btn-AGGRESSION' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="RED">♥ ♦ ROOD</button>
+                     <button type="button" class="sk-btn ${curColor === 'BLACK' ? 'sk-btn-GENERAL' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="BLACK">♠ ♣ ZWART</button>`
+                  : `<div class="sk-player-btn ${curColor === 'RED' ? 'sk-player-picked' : 'sk-player-dimmed'}" style="cursor:default;"><span>♥ ♦</span><strong>ROOD</strong></div>
+                     <div class="sk-player-btn ${curColor === 'BLACK' ? 'sk-player-picked' : 'sk-player-dimmed'}" style="cursor:default;"><span>♠ ♣</span><strong>ZWART</strong></div>`
+              }
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; max-width:640px; margin-left:auto; margin-right:auto;">
+              ${stakeChoices
+                .map((item) =>
+                  can
+                    ? `<button type="button" class="btn ${curStake === item.s ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="${item.s}">${item.label} (${item.pct})</button>`
+                    : `<div class="sk-player-btn ${curStake === item.s ? 'selected' : ''}" style="cursor:default; ${curStake !== item.s ? 'opacity:0.45;' : ''}"><strong>${item.label}</strong><span class="sk-pill sk-pill-jade">${item.pct} kans</span></div>`
+                )
+                .join('')}
+            </div>
+            <div class="sk-pill sk-pill-jade" style="font-size:1rem; padding:7px 16px;">
+              Huidige keuze: ${curColor === 'RED' ? '♥ ♦ ROOD' : '♠ ♣ ZWART'} • ${curStake} ${curStake === 1 ? 'slok' : 'slokken'} • ${curChance} winstkans
+            </div>
+            ${can ? `<button type="button" class="sk-btn sk-btn-STRATEGY" style="margin-top:16px;" data-sk-click="AON_DRAW">🎴 TREK DE KAART (${curChance})</button>` : ''}
+          </div>`;
+      }
+
+      // Scherm 2: Onthulde kaart + bevestiging op hetzelfde scherm als de flip-animatie!
+      const colorText = ev.chosenColor === 'RED' ? '♥ ♦ ROOD' : '♠ ♣ ZWART';
+      const stakeText = `${ev.stake} ${ev.stake === 1 ? 'slok' : 'slokken'} inzet (${ev.winChanceLabel} kans)`;
+      return `
+        ${hero}
+        <div class="sk-reveal-stage ${ev.won ? 'win-glow' : 'lose-glow'}">
+          <h3 style="font-size:1.35rem; margin-bottom:6px;">Inzet: ${colorText} • ${stakeText}</h3>
           <div class="sk-card-wrap"><img src="${ev.drawnCard.image}" alt="${esc(ev.drawnCard.label)}" class="sk-card-img" /></div>
-          <h3 style="font-size:1.5rem; margin:10px 0;">${ev.won ? '🔥 GEWONNEN! STATUS HOOGMOED!' : '💀 VERLOREN! DIRECTE AFZETTING!'}</h3>
-          <p style="color:var(--text-muted); margin-bottom:16px;">
-            Getrokken kaart: <strong>${esc(ev.drawnCard.label)}</strong> (${ev.drawnCard.color === 'RED' ? 'ROOD' : 'ZWART'})
-          </p>
-          ${can ? `<button type="button" class="sk-btn sk-btn-STRATEGY" data-sk-click="AON_NEXT">${ev.won ? 'Verder met 2× schade →' : 'Naar De Courant →'}</button>` : ''}
+          <div class="sk-inline-callout" style="margin-top:14px;">
+            <div class="sk-inline-callout-main">${ev.won ? '🔥 GEWONNEN! STATUS HOOGMOED ACTIEF!' : '💀 VERLOREN! DIRECTE AFZETTING!'}</div>
+            <div class="sk-inline-callout-sub">
+              Getrokken kaart: ${esc(ev.drawnCard.label)} (${ev.drawnCard.color === 'RED' ? 'ROOD' : 'ZWART'}) — ${ev.won ? 'Alle slokken die jij uitdeelt tellen 2×!' : 'Jouw bewind eindigt direct zonder extra strafslokken.'}
+            </div>
+          </div>
+          ${can ? `<button type="button" class="sk-btn sk-btn-STRATEGY" style="margin-top:16px;" data-sk-click="AON_NEXT">${ev.won ? '✅ Bevestig & verder met 2× schade →' : '✅ Aanvaard je lot → Naar De Courant'}</button>` : ''}
         </div>`;
     }
 
@@ -383,178 +839,1036 @@
             ${can ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:16px;" data-sk-click="BOMB_FORCE">Laat direct ontploffen</button>` : ''}
           </div>`;
       }
+      const isBombResolved = ev.stage === 'resolved' && ev.selectedTargetId;
       return `
         ${hero}
         <div class="card" style="text-align:center; border-color:var(--sk-aggression);">
-          <div style="font-size:4rem;">💥</div>
-          <h3 style="font-size:1.8rem; color:#ff8a80; margin-bottom:14px;">BOEM! DE BOM IS ONTPLOFT!</h3>
-          <p style="margin-bottom:14px; font-weight:700;">${can ? `Wie was aan de beurt en drinkt ${ev.baseSips} slokken?` : 'De quizmaster/monarch kiest wie de bom had...'}</p>
+          <div style="font-size:3.2rem;">💥</div>
+          <h3 style="font-size:1.7rem; color:#ff8a80; margin-bottom:12px;">BOEM! DE BOM IS ONTPLOFT!</h3>
+          <p style="margin-bottom:14px; font-weight:700;">
+            ${isBombResolved ? 'Het slachtoffer is aangewezen!' : can ? `Wie was aan de beurt en drinkt ${ev.baseSips} slokken?` : 'De monarch kiest wie de bom had...'}
+          </p>
           ${renderPlayerGrid(state.players, {
-            disabledIds: can ? [] : state.players.map((p) => p.id),
-            onClickAttr: 'BOMB_LOSER'
+            displayOnly,
+            selectedIds: !isBombResolved && ev.draftTargetId ? [ev.draftTargetId] : [],
+            pickedId: isBombResolved ? ev.selectedTargetId : null,
+            disabledIds: can && !isBombResolved ? [] : state.players.map((p) => p.id),
+            onClickAttr: 'SELECT_TARGET_EVENT'
           })}
+          ${!isBombResolved && can ? `<button type="button" class="sk-btn sk-btn-CHAOS" style="margin-top:16px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig slachtoffer</button>` : ''}
+          ${renderInlineCallout(ev, can)}
         </div>`;
     }
 
-    // 12. FUCK_THE_DEALER
+    // 12. FUCK_THE_DEALER (Scherm 1: Live uitdager selectie -> Scherm 2: Dichte kaart, 2 gokken + onthulling & uitslag!)
     if (ev.key === 'FUCK_THE_DEALER') {
       if (ev.stage === 'pick_challenger') {
         const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
         return `
           ${hero}
           <div class="card" style="text-align:center;">
-            ${ev.secretCard ? `<p style="font-size:0.85rem; color:#ea80fc; margin-bottom:6px;">🔒 Alleen zichtbaar voor Dealer/Host:</p><div class="sk-card-wrap"><img src="${ev.secretCard.image}" class="sk-card-img" /></div>` : ''}
-            <p style="margin:12px 0; font-weight:700;">${can ? 'Kies welke uitdager jouw geheime kaart gaat raden:' : `De Dealer (${esc(state.activeMonarch?.name)}) kiest een uitdager...`}</p>
+            <p style="margin-bottom:14px; font-weight:700;">
+              ${can ? 'Kies welke uitdager jouw geheime kaart gaat raden:' : `${esc(state.activeMonarch?.name)} kiest een uitdager voor Fuck the Dealer...`}
+            </p>
             ${renderPlayerGrid(others, {
+              displayOnly,
+              selectedIds: ev.draftChallengerId ? [ev.draftChallengerId] : [],
               disabledIds: can ? [] : others.map((p) => p.id),
-              onClickAttr: 'TARGET_EVENT'
+              onClickAttr: 'FTD_SELECT_CHALLENGER'
             })}
+            ${can ? `<button type="button" class="sk-btn sk-btn-CHAOS" style="margin-top:16px;" data-sk-click="FTD_CONFIRM_CHALLENGER" ${!ev.draftChallengerId ? 'disabled' : ''}>✅ Bevestig uitdager</button>` : ''}
           </div>`;
       }
+
       const challenger = state.players.find((p) => p.id === ev.challengerId);
-      const canGuess = state.isHost || state.viewerPlayerId === ev.challengerId || state.isMonarch;
+      const isResolved = ev.stage === 'resolved';
+      const canGuess = !displayOnly && !isResolved && (state.viewerPlayerId === ev.challengerId || (state.screenMode === 'pub' && state.isHost));
+      const cardImgSrc = isResolved && ev.secretCard ? ev.secretCard.image : '/img/cards/card_back.jpg';
+
       return `
         ${hero}
         <div class="card" style="text-align:center;">
-          ${ev.secretCard ? `<p style="font-size:0.82rem; color:#ea80fc;">🔒 Geheime kaart (Dealer): <strong>${esc(ev.secretCard.label)}</strong></p><div class="sk-card-wrap"><img src="${ev.secretCard.image}" class="sk-card-img" style="width:110px;" /></div>` : '<div style="font-size:3rem; margin:8px 0;">🎴</div>'}
-          <h3 style="margin:8px 0;">Uitdager: ${esc(challenger?.avatar)} ${esc(challenger?.name)}</h3>
+          <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+            <span class="sk-pill sk-pill-purple">Uitdager: ${esc(challenger?.avatar)} ${esc(challenger?.name)}</span>
+            ${
+              ev.stage === 'guess_1'
+                ? '<span class="sk-pill sk-pill-gold">Poging 1 van 2 (raak = 5 slokken Dealer)</span>'
+                : ev.stage === 'guess_2'
+                  ? `<span class="sk-pill sk-pill-gold">Poging 2 van 2 (raak = 3 slokken Dealer)</span>`
+                  : ''
+            }
+          </div>
+
+          <div class="sk-card-wrap">
+            <img src="${cardImgSrc}" alt="${isResolved && ev.secretCard ? esc(ev.secretCard.label) : 'Geheime kaart'}" class="sk-card-img" style="${!isResolved ? 'padding:0;' : ''}" />
+          </div>
+
           ${
             ev.stage === 'guess_1'
-              ? `<p style="color:var(--text-muted); margin-bottom:14px;">Poging 1: Raad de waarde (in 1× goed = Dealer drinkt 4 slokken!)</p>`
-              : `<p style="color:#ea80fc; font-weight:800; font-size:1.15rem; margin-bottom:14px;">Tip van de Dealer: ${ev.hint}! (2e poging)</p>`
+              ? `<p style="color:var(--text-muted); font-weight:700; margin:10px 0;">📱 ${esc(challenger?.name)} maakt nu de 1e gok op de telefoon...</p>`
+              : ev.stage === 'guess_2'
+                ? `<div class="sk-pill sk-pill-purple" style="font-size:1.1rem; padding:8px 18px; margin:8px 0 12px;">
+                     Gok 1: ${esc(ev.firstGuessLabel)} • Tip: ${ev.hint === 'HOGER' ? '⬆️ HOGER!' : '⬇️ LAGER!'}
+                   </div>
+                   <p style="color:var(--text-muted); font-weight:700;">📱 ${esc(challenger?.name)} maakt nu de 2e gok op de telefoon...</p>`
+                : ''
           }
+
           ${
             canGuess
-              ? `<div class="sk-rank-grid">
-                  ${RANK_OPTIONS.map((r) => `<button type="button" class="sk-rank-btn" data-sk-click="FTD_GUESS" data-rank="${r.v}">${r.l}</button>`).join('')}
+              ? `<div class="sk-rank-grid" style="margin-top:14px;">
+                  ${RANK_OPTIONS.map((r) => {
+                    const impossible = ev.stage === 'guess_2' && ev.firstGuess && (
+                      (ev.hint === 'HOGER' && r.v <= ev.firstGuess) ||
+                      (ev.hint === 'LAGER' && r.v >= ev.firstGuess)
+                    );
+                    return `<button type="button" class="sk-rank-btn" ${impossible ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : `data-sk-click="FTD_GUESS" data-rank="${r.v}"`}>${r.l}</button>`;
+                  }).join('')}
                 </div>`
-              : `<p style="color:var(--text-muted);">Wachten op de gok van ${esc(challenger?.name)}...</p>`
+              : ''
           }
+
+          ${isResolved ? renderInlineCallout(ev, can) : ''}
         </div>`;
     }
 
-    // 13. HIGHER_LOWER_TRAIN
+    // 13. HIGHER_LOWER_TRAIN (1 scherm: oneindige reeks met overlappende kaarthistorie + stamp-animatie!)
     if (ev.key === 'HIGHER_LOWER_TRAIN') {
+      const isResolved = ev.stage === 'resolved';
       const turnPid = ev.turnOrder[ev.turnIndex % ev.turnOrder.length];
       const turnPlayer = state.players.find((p) => p.id === turnPid);
-      const canGuess = state.isHost || state.viewerPlayerId === turnPid || state.isMonarch;
+      const canGuess = !displayOnly && !isResolved && (state.viewerPlayerId === turnPid || (state.screenMode === 'pub' && state.isHost));
+      const allCards = Array.isArray(ev.cardHistory) && ev.cardHistory.length ? ev.cardHistory : [ev.currentCard];
+      // Show up to the latest 12 cards so the train always fits cleanly on 16:9
+      const visibleCards = allCards.slice(-12);
+
+      const trainHtml = `
+        <div class="sk-train-track">
+          ${visibleCards
+            .map((card, idx) => {
+              const isLatest = idx === visibleCards.length - 1;
+              const stampCls = isLatest
+                ? `${allCards.length > 1 ? 'is-latest' : ''} ${isResolved ? 'is-fail' : ''}`
+                : 'is-history';
+              return `<img src="${card.image}" alt="${esc(card.label)}" class="sk-train-card ${stampCls}" />`;
+            })
+            .join('')}
+        </div>`;
+
       return `
         ${hero}
         <div class="card" style="text-align:center;">
           <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
             <span class="sk-pill sk-pill-purple">Pot: ${ev.pot} slokken</span>
-            <span class="sk-pill sk-pill-gold">Reeks: ${ev.streak} / 5</span>
+            <span class="sk-pill sk-pill-gold">Reeks: ${ev.streak}</span>
           </div>
-          <div class="sk-card-wrap"><img src="${ev.currentCard.image}" alt="${esc(ev.currentCard.label)}" class="sk-card-img" /></div>
-          <h3 style="margin:8px 0;">Aan de beurt: ${esc(turnPlayer?.avatar)} ${esc(turnPlayer?.name)}</h3>
-          ${ev.lastOutcome ? `<p style="color:#ea80fc; font-weight:700; margin-bottom:12px;">${esc(ev.lastOutcome)}</p>` : ''}
+
+          ${trainHtml}
+
           ${
-            canGuess
-              ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
-                  <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="HIGHER">⬆️ HOGER</button>
-                  <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="LOWER">⬇️ LAGER</button>
-                </div>
-                ${ev.streak >= 3 ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;" data-sk-click="HLT_STOP">🛑 Uitstappen (veilig!)</button>` : ''}`
-              : `<p style="color:var(--text-muted);">Wachten op ${esc(turnPlayer?.name)}...</p>`
+            !isResolved
+              ? `<h3 style="margin:8px 0;">Aan de beurt: ${esc(turnPlayer?.avatar)} ${esc(turnPlayer?.name)}</h3>
+                 ${ev.lastOutcome ? `<p style="color:#ea80fc; font-weight:700; margin-bottom:10px;">${esc(ev.lastOutcome)}</p>` : ''}
+                 ${
+                   canGuess
+                     ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
+                          <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="HIGHER">⬆️ HOGER</button>
+                          <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="LOWER">⬇️ LAGER</button>
+                        </div>`
+                     : `<p style="color:var(--text-muted);">Wachten op ${esc(turnPlayer?.name)}...</p>`
+                 }`
+              : renderInlineCallout(ev, can)
           }
         </div>`;
     }
 
-    // 14. DILEMMA (Simultaneous phone voting!)
+    // 14. DILEMMA (1 scherm: Start -> stellingen + stemmenbalk -> 0.8s delay -> splitst in 2 balken + uitleg!)
     if (ev.key === 'DILEMMA') {
-      const hasPlayerId = Boolean(state.viewerPlayerId);
+      const totalVoters = Math.max(1, state.players.length);
+      const votedPct = Math.round(((ev.votedCount || 0) / totalVoters) * 100);
+      const hasPlayerId = !displayOnly && Boolean(state.viewerPlayerId);
+
+      if (ev.stage === 'ready') {
+        lastDilemmaPct = 0;
+        return `
+          ${hero}
+          <div class="card" style="text-align:center;">
+            <p style="font-weight:700; margin-bottom:14px;">
+              ${can ? 'Start Het Dilemma om de twee stellingen te onthullen en de stemming te openen!' : `${esc(state.activeMonarch?.name)} start zo Het Dilemma...`}
+            </p>
+            ${can ? `<button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="DILEMMA_OPEN">⚖️ Start Het Dilemma</button>` : ''}
+          </div>`;
+      }
+
+      if (ev.stage === 'voting' || ev.stage === 'counting') {
+        const isCounting = ev.stage === 'counting';
+        const targetPct = isCounting ? 100 : votedPct;
+        const startPct = Math.min(lastDilemmaPct, targetPct);
+        lastDilemmaPct = targetPct;
+        return `
+          ${hero}
+          <div class="card" style="text-align:center;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:18px;">
+              <div class="card" style="padding:16px; border:2px solid rgba(41,121,255,0.45); background:rgba(13,71,161,0.14);">
+                <div class="sk-pill sk-pill-blue" style="margin-bottom:8px;">OPTIE A</div>
+                <p style="font-weight:700; color:#fff;">${esc(ev.optionA)}</p>
+              </div>
+              <div class="card" style="padding:16px; border:2px solid rgba(239,83,80,0.45); background:rgba(183,28,28,0.14);">
+                <div class="sk-pill sk-pill-red" style="margin-bottom:8px;">OPTIE B</div>
+                <p style="font-weight:700; color:#fff;">${esc(ev.optionB)}</p>
+              </div>
+            </div>
+            <p style="font-weight:800; font-size:1.15rem; margin-bottom:8px;">
+              ${isCounting ? '⚖️ Alle stemmen zijn binnen! De verdeling wordt onthuld...' : `Anonieme stemming: ${ev.votedCount} / ${totalVoters} stemmen binnen`}
+            </p>
+            <div class="sk-mandate-progress-wrap">
+              <div class="sk-mandate-bar-track">
+                <div class="sk-mandate-bar-fill ${isCounting ? 'counting' : ''}" style="width:${startPct}%;" data-animate-width="${targetPct}"></div>
+              </div>
+            </div>
+            ${
+              !isCounting && hasPlayerId && !ev.myVote
+                ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:18px;">
+                    <button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="DILEMMA_VOTE" data-choice="A">🅰️ Kies Optie A</button>
+                    <button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="DILEMMA_VOTE" data-choice="B">🅱️ Kies Optie B</button>
+                  </div>`
+                : !isCounting && hasPlayerId && ev.myVote
+                  ? `<p style="color:var(--sk-gold); font-weight:700; margin-top:14px;">✅ Jij koos Optie ${ev.myVote}! Wachten op de rest...</p>`
+                  : !isCounting
+                    ? `<p style="color:var(--text-muted); margin-top:12px;">Spelers kiezen nu anoniem Optie A of B op hun telefoon...</p>`
+                    : ''
+            }
+            ${!isCounting && can ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:16px;" data-sk-click="DILEMMA_CLOSE">Stemming vroegtijdig sluiten</button>` : ''}
+          </div>`;
+      }
+
+      // stage === 'resolved' -> Split bar animation + uitleg + afsluiten!
+      const res = ev.result || {};
       return `
         ${hero}
         <div class="card" style="text-align:center;">
-          <p style="margin-bottom:14px; font-weight:700;">Stemmen binnen: ${ev.votedCount} / ${state.players.length}</p>
-          ${
-            hasPlayerId && !ev.myVote
-              ? `<div style="display:grid; grid-template-columns:1fr; gap:12px;">
-                  <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="DILEMMA_VOTE" data-choice="A">A: ${esc(ev.optionA)}</button>
-                  <button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="DILEMMA_VOTE" data-choice="B">B: ${esc(ev.optionB)}</button>
-                </div>`
-              : `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
-                  <div class="card" style="padding:14px;"><strong>Optie A</strong><p style="margin-top:6px;">${esc(ev.optionA)}</p></div>
-                  <div class="card" style="padding:14px;"><strong>Optie B</strong><p style="margin-top:6px;">${esc(ev.optionB)}</p></div>
-                </div>
-                ${ev.myVote ? `<p style="color:var(--sk-gold); font-weight:700;">✅ Jij koos Optie ${ev.myVote}! Wachten op de rest...</p>` : ''}`
-          }
-          ${can ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:16px;" data-sk-click="DILEMMA_CLOSE">Stemming sluiten</button>` : ''}
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:16px;">
+            <div class="card" style="padding:14px; border:2px solid rgba(41,121,255,0.45); background:rgba(13,71,161,0.14); ${res.minorityOption === 'A' ? 'box-shadow:0 0 20px rgba(229,169,59,0.35);' : ''}">
+              <div class="sk-pill sk-pill-blue" style="margin-bottom:6px;">OPTIE A • ${res.aCount} (${res.aPct}%)</div>
+              <p style="font-weight:700; color:#fff;">${esc(ev.optionA)}</p>
+            </div>
+            <div class="card" style="padding:14px; border:2px solid rgba(239,83,80,0.45); background:rgba(183,28,28,0.14); ${res.minorityOption === 'B' ? 'box-shadow:0 0 20px rgba(229,169,59,0.35);' : ''}">
+              <div class="sk-pill sk-pill-red" style="margin-bottom:6px;">OPTIE B • ${res.bCount} (${res.bPct}%)</div>
+              <p style="font-weight:700; color:#fff;">${esc(ev.optionB)}</p>
+            </div>
+          </div>
+          <div class="sk-mandate-split-wrap">
+            <div class="sk-mandate-split-bar">
+              <div class="sk-mandate-split-left" data-animate-width="${res.aPct}">${res.aPct >= 15 ? `A: ${res.aPct}%` : ''}</div>
+              <div class="sk-mandate-split-right" data-animate-width="${res.bPct}">${res.bPct >= 15 ? `B: ${res.bPct}%` : ''}</div>
+            </div>
+          </div>
+          <div class="sk-inline-callout sk-callout-CHAOS">
+            <div class="sk-inline-callout-main">${esc(res.calloutMain)}</div>
+            <div class="sk-inline-callout-sub">${esc(res.calloutSub)}</div>
+          </div>
+          ${can ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:16px;" data-sk-click="EVENT_CONTINUE">Volgend Event →</button>` : ''}
         </div>`;
     }
 
     return hero;
   }
 
-  function renderSkinnama(container, state, sendAction) {
-    if (!container || !state) return;
+  function renderCourantMasthead(state, isFreshEnter = false) {
+    const r = state.recapData || {};
+    const edition = (state.monarchIndex || 0) + 1;
+    const monarchName = r.monarchName || state.activeMonarch?.name || 'Monarch';
+    const monarchAvatar = r.monarchAvatar || state.activeMonarch?.avatar || '👑';
+    const extraEditie = r.eliminationRecord
+      ? `<div class="sk-courant-extra">🚨 EXTRA EDITIE: ${r.eliminationRecord.monarchWon ? `KROONROVER 👑 — ${esc(r.eliminationRecord.challengerName)} uitgeschakeld!` : `GEFAALDE PUTSCHIST 🤡 — Staatsgreep op ${esc(r.eliminationRecord.challengerName)} mislukt!`}</div>`
+      : '';
 
-    let bodyHtml = '';
-
-    // 1. THRONE INTRO
-    if (state.phase === 'throne_intro') {
-      const m = state.activeMonarch;
-      bodyHtml = `
-        <div class="sk-hero sk-hero-GENERAL">
-          <div class="sk-hero-icon">👑</div>
-          <div class="sk-pill sk-pill-gold" style="margin-bottom:10px;">DE NIEUWE SKINNAMARINK</div>
-          <h2>${esc(m?.avatar)} ${esc(m?.name)}</h2>
-          <p>Jij regeert de komende 4 events over de tafel. Kies uit Aanval, Politiek en Strategie!</p>
+    return `
+      <div class="sk-courant-hero ${isFreshEnter ? 'sk-courant-enter' : ''}">
+        <div class="sk-pill sk-pill-gold sk-courant-kicker">🗞️ HET OFFICIËLE REGEERRAPPORT • EDITIE #${edition}</div>
+        <h2 class="sk-courant-title">DE SKINNAMARINK COURANT</h2>
+        <div class="sk-courant-meta">
+          <span class="sk-pill sk-pill-gold">Bewind van ${esc(monarchAvatar)} ${esc(monarchName)}</span>
+          ${r.abortedEarly ? '<span class="sk-pill sk-pill-red">⚔️ Vervroegd afgezet!</span>' : ''}
         </div>
-        <div class="card">
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:20px;">
-            <div style="padding:12px; border-radius:10px; background:rgba(183,28,28,0.2); border:1px solid var(--sk-aggression);"><strong>⚔️ Aanval</strong><p style="font-size:0.85rem; color:var(--text-muted);">Deel slokken uit, start duels en wijs De Loser aan.</p></div>
-            <div style="padding:12px; border-radius:10px; background:rgba(13,71,161,0.2); border:1px solid var(--sk-politics);"><strong>🤝 Politiek</strong><p style="font-size:0.85rem; color:var(--text-muted);">Sluit allianties, leg regels op en start referendums.</p></div>
-            <div style="padding:12px; border-radius:10px; background:rgba(0,105,92,0.2); border:1px solid var(--sk-strategy);"><strong>🔀 Strategie</strong><p style="font-size:0.85rem; color:var(--text-muted);">Gok op Event 1 voor Status HOOGMOED (2× schade).</p></div>
+        ${extraEditie}
+      </div>`;
+  }
+
+  function renderRevealOverlay(state) {
+    const rev = state.revealState;
+    if (!rev) return '';
+    const isAnim = rev.stage === 'animating';
+    const p = rev.payload || {};
+
+    // 1. 3D Playing Card Flip (All-or-Nothing, Higher/Lower Train, Fuck the Dealer)
+    if (rev.kind === 'CARD_FLIP') {
+      const glowClass = isAnim ? (p.won ? 'win-glow' : 'lose-glow') : '';
+      return `
+        <div class="sk-reveal-stage ${glowClass}">
+          <h3 style="font-size:1.35rem; margin-bottom:4px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--text-muted);">${isAnim ? '' : esc(rev.suspenseSubtitle)}</p>
+          <div class="sk-flip-scene">
+            <div class="sk-flip-card ${isAnim ? '' : 'suspense-wobble'}" data-animate-flip="${isAnim ? '1' : '0'}">
+              <div class="sk-flip-face sk-flip-back"></div>
+              <div class="sk-flip-face sk-flip-front">
+                ${p.card ? `<img src="${p.card.image}" alt="${esc(p.card.label)}" />` : ''}
+              </div>
+            </div>
           </div>
+          ${isAnim && p.resultText ? `<div class="sk-result-pop">${esc(p.resultText)}</div>` : ''}
+        </div>`;
+    }
+
+    // 2. Fuck the Dealer Higher/Lower Hint Stamp
+    if (rev.kind === 'FTD_HINT') {
+      return `
+        <div class="sk-reveal-stage">
+          <h3 style="font-size:1.35rem; margin-bottom:6px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--text-muted); margin-bottom:18px;">${esc(rev.suspenseSubtitle)}</p>
           ${
-            state.canControl
-              ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="ENTER_THRONE">👑 BETREED DE TROON</button>`
-              : `<p style="text-align:center; color:var(--text-muted);">Wachten tot ${esc(m?.name)} de troon betreedt...</p>`
+            isAnim
+              ? `<div class="sk-stamp-pop">${p.hint === 'HOGER' ? '⬆️ HOGER!' : '⬇️ LAGER!'}</div>`
+              : `<div style="font-size:3.2rem;" class="sk-bomb-pulse">🎴</div>`
           }
         </div>`;
     }
 
-    // 2. EVENT CHOICE (2 Contrasting Cards)
-    else if (state.phase === 'event_choice') {
-      rpsSelection = [];
-      bodyHtml = `
-        <div style="text-align:center;">
-          <div class="sk-pill sk-pill-gold" style="margin-bottom:6px;">KEUZEMOMENT • EVENT ${state.eventStep + 1}</div>
-          <h2 style="font-size:1.7rem;">${state.canControl ? 'Kies jouw volgende zet' : `${esc(state.activeMonarch?.name)} maakt een keuze...`}</h2>
-        </div>
-        <div class="sk-draft-grid">
+    // 3. Rebellion Probability Gauge
+    if (rev.kind === 'REBELLION_ROLL') {
+      const pct = isAnim ? p.chancePct : 0;
+      // Pick a landing position inside [4..pct-4] if success, or [pct+4..96] if fail
+      let targetLeft = 50;
+      if (isAnim) {
+        if (p.success) {
+          targetLeft = Math.max(4, Math.min(pct - 4, Math.round(pct * 0.5)));
+        } else {
+          targetLeft = Math.min(96, Math.max(pct + 4, Math.round(pct + (100 - pct) * 0.55)));
+        }
+      }
+      return `
+        <div class="sk-reveal-stage ${isAnim ? (p.success ? 'lose-glow' : 'win-glow') : ''}">
+          <h3 style="font-size:1.45rem; margin-bottom:6px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--text-muted);">${esc(rev.suspenseSubtitle)}</p>
+          <div class="sk-rebel-track">
+            <div class="sk-rebel-zone" style="width:${isAnim ? pct : 0}%;"></div>
+            <div class="sk-rebel-marker" data-animate-left="${isAnim ? targetLeft : 0}"></div>
+          </div>
+          ${
+            isAnim
+              ? `<div class="sk-result-pop">${p.success ? '💥 REVOLUTIE GESLAAGD!' : '🛡️ OPSTAND NEERGESLAGEN!'}</div>`
+              : `<p style="color:var(--sk-gold); font-weight:700;">De dobbelsteen rolt...</p>`
+          }
+        </div>`;
+    }
+
+    // 4. Vote Split Bars (Mandate Extension & Dilemma)
+    if (rev.kind === 'VOTE_BARS') {
+      const leftBarClass = p.category === 'CHAOS' ? 'chaos' : 'left';
+      const rightBarClass = p.category === 'CHAOS' ? 'chaos' : 'right';
+      return `
+        <div class="sk-reveal-stage">
+          <h3 style="font-size:1.4rem; margin-bottom:4px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--text-muted);">${esc(rev.suspenseSubtitle)}</p>
+          ${
+            isAnim
+              ? `
+                <div class="sk-vote-bars">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-weight:700;">
+                      <span>${esc(p.leftLabel)}</span>
+                      <span class="mono">${p.leftCount} (${p.leftPct}%)</span>
+                    </div>
+                    <div class="sk-vote-bar-track">
+                      <div class="sk-vote-bar-fill ${leftBarClass}" data-animate-width="${p.leftPct}"></div>
+                    </div>
+                  </div>
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-weight:700;">
+                      <span>${esc(p.rightLabel)}</span>
+                      <span class="mono">${p.rightCount} (${p.rightPct}%)</span>
+                    </div>
+                    <div class="sk-vote-bar-track">
+                      <div class="sk-vote-bar-fill ${rightBarClass}" data-animate-width="${p.rightPct}"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sk-result-pop">${esc(p.verdict)}</div>`
+              : `<div style="font-size:3rem; margin:16px 0;" class="sk-bomb-pulse">🗳️</div>`
+          }
+        </div>`;
+    }
+
+    // 5. De Skinnamarink Courant Wax-Seal Stamp (matches round_recap layout so stamp persists in place!)
+    if (rev.kind === 'COURANT_STAMP') {
+      return `
+        ${renderCourantMasthead(state, !isAnim)}
+        <div class="card sk-courant-body">
+          ${
+            isAnim && p.archetype
+              ? `<div class="sk-courant-stamp sk-courant-stamp-slam">
+                   <span class="sk-courant-stamp-icon">${p.archetype.icon}</span>
+                   <span>${esc(p.archetype.title)}</span>
+                 </div>`
+              : `<div class="sk-courant-pressing">
+                   <div class="sk-bomb-pulse" style="font-size:3.2rem; margin-bottom:10px;">🗞️</div>
+                   <p class="sk-courant-press-title">${esc(rev.suspenseTitle)}</p>
+                   <p class="sk-courant-press-sub">${esc(rev.suspenseSubtitle)}</p>
+                 </div>`
+          }
+        </div>`;
+    }
+
+    // 6. Steen, Papier, Zat shaking fists suspense
+    if (rev.kind === 'RPS_SHAKE') {
+      return `
+        <div class="sk-reveal-stage">
+          <h3 style="font-size:1.5rem; margin-bottom:6px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--text-muted);">${esc(rev.suspenseSubtitle)}</p>
+          <div class="sk-rps-shake-wrap">
+            <span class="sk-rps-fist-left">✊</span>
+            <span class="sk-rps-fist-right">✊</span>
+          </div>
+        </div>`;
+    }
+
+    // 7. Eliminatie challenge suspense
+    if (rev.kind === 'ELIM_CHALLENGE') {
+      return `
+        <div class="sk-reveal-stage lose-glow">
+          <div style="font-size:3.5rem; margin-bottom:10px;" class="sk-bomb-pulse">⚔️</div>
+          <h3 style="font-size:1.55rem; margin-bottom:6px;">${esc(rev.suspenseTitle)}</h3>
+          <p style="color:var(--sk-gold); font-weight:700;">${esc(rev.suspenseSubtitle)}</p>
+        </div>`;
+    }
+
+    // 8. Groeps-Minigame intro splash (Event 1 -> Event 2)
+    if (rev.kind === 'MINIGAME_INTRO') {
+      return `
+        <div class="sk-transition-splash purple">
+          <div class="sk-pill sk-pill-purple" style="font-size:0.9rem; padding:6px 16px;">🎲 EVENT 2 • GROEPS-MINIGAME</div>
+          ${
+            isAnim && p.title
+              ? `<div class="sk-courant-stamp purple sk-courant-stamp-slam">
+                   <span class="sk-courant-stamp-icon">${p.icon || '🎲'}</span>
+                   <span>${esc(p.title)}</span>
+                 </div>
+                 <p class="sk-courant-verdict">${esc(p.summary || '')}</p>`
+              : `<div class="sk-bomb-pulse" style="font-size:4.2rem;">🎲</div>
+                 <h3 class="sk-splash-heading">${esc(rev.suspenseTitle)}</h3>
+                 <p class="sk-courant-press-sub">${esc(rev.suspenseSubtitle)}</p>`
+          }
+        </div>`;
+    }
+
+    // 9. Incident / Kansopstand plot-twist alarm splash
+    if (rev.kind === 'PLOT_ALERT') {
+      return `
+        <div class="sk-transition-splash crimson sk-alarm-shake">
+          <div class="sk-pill sk-pill-red" style="font-size:0.92rem; padding:6px 18px;">${esc(rev.suspenseTitle)}</div>
+          ${
+            isAnim && p.badge
+              ? `<div class="sk-courant-stamp sk-courant-stamp-slam">
+                   <span>${esc(p.badge)}</span>
+                 </div>
+                 <h3 class="sk-splash-heading">${esc(p.headline || '')}</h3>
+                 <p class="sk-courant-verdict">${esc(p.sub || '')}</p>`
+              : `<div class="sk-bomb-pulse" style="font-size:4.2rem;">🚨</div>
+                 <p class="sk-courant-press-sub" style="font-size:1.15rem; color:#ffccc7;">${esc(rev.suspenseSubtitle)}</p>`
+          }
+        </div>`;
+    }
+
+    return '';
+  }
+
+  function triggerRevealTransitions(container) {
+    // Pixel-exact FLIP morph of chosen draft card -> full-width top banner (after 650ms opkijk-delay!)
+    const morphCard = container.querySelector('[data-morph-to-banner="1"]');
+    const stageEl = container.querySelector('.sk-stage');
+    if (morphCard && stageEl) {
+      setTimeout(() => {
+        if (!document.body.contains(morphCard)) return;
+        const cardRect = morphCard.getBoundingClientRect();
+        const stageRect = stageEl.getBoundingClientRect();
+        const isIllustrated = morphCard.classList.contains('sk-draft-illustrated');
+        const targetHeight = isIllustrated
+          ? Math.round(Math.max(150, Math.min(194, window.innerHeight * 0.185)))
+          : Math.round(Math.max(104, Math.min(136, window.innerHeight * 0.125)));
+
+        container.querySelectorAll('.sk-choice-heading-out, .sk-draft-dismissed').forEach((el) => {
+          el.classList.add('morph-go');
+        });
+
+        // Lock exact starting rect in fixed coordinates
+        morphCard.style.position = 'fixed';
+        morphCard.style.left = `${cardRect.left}px`;
+        morphCard.style.top = `${cardRect.top}px`;
+        morphCard.style.width = `${cardRect.width}px`;
+        morphCard.style.height = `${cardRect.height}px`;
+        morphCard.style.margin = '0';
+
+        // Force reflow so browser registers start coordinates
+        void morphCard.offsetWidth;
+
+        requestAnimationFrame(() => {
+          morphCard.classList.add('sk-draft-morph-banner-shape');
+          morphCard.style.left = `${stageRect.left}px`;
+          morphCard.style.top = `${stageRect.top}px`;
+          morphCard.style.width = `${stageRect.width}px`;
+          morphCard.style.height = `${targetHeight}px`;
+        });
+      }, 650);
+    }
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        container.querySelectorAll('[data-animate-flip="1"]').forEach((el) => {
+          el.classList.add('flipped');
+        });
+        container.querySelectorAll('[data-animate-left]').forEach((el) => {
+          el.style.left = `${el.dataset.animateLeft}%`;
+        });
+        container.querySelectorAll('[data-animate-width]').forEach((el) => {
+          el.style.width = `${el.dataset.animateWidth}%`;
+        });
+      });
+    });
+  }
+
+  function renderLivingroomPhone(state) {
+    const waitBox = (subtitle) => `
+      <div class="status-screen">
+        <div style="font-size:2.8rem;">👀</div>
+        <h3>Kijk op het grote scherm</h3>
+        <p style="color:var(--text-muted);">${subtitle}</p>
+      </div>`;
+
+    if (state.revealState) {
+      return waitBox(esc(state.revealState.suspenseTitle));
+    }
+
+    const mName = esc(state.activeMonarch?.name || 'De Skinnamarink');
+
+    if (state.phase === 'throne_intro') {
+      if (!state.canControl) return waitBox(`${mName} betreedt de troon...`);
+      return `
+        <div class="card" style="text-align:center; margin:auto 0;">
+          <p style="color:var(--sk-gold); font-weight:800; margin-bottom:14px;">👑 Jij bent de Skinnamarink!</p>
+          <button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="ENTER_THRONE">👑 BETREED DE TROON</button>
+        </div>`;
+    }
+
+    if (state.phase === 'event_choice') {
+      rpsDraftMove = null;
+      if (state.chosenDraftKey) {
+        const picked = (state.draftOptions || []).find((o) => o.key === state.chosenDraftKey);
+        return waitBox(`👑 ${esc(picked?.title || 'Keuze')} gekozen! Kijk op het grote scherm...`);
+      }
+      if (!state.canControl) return waitBox(`${mName} kiest de volgende zet...`);
+      return `
+        <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+          <p style="text-align:center; font-weight:800; color:var(--sk-gold);">Kies jouw kaart:</p>
           ${state.draftOptions
             .map(
               (opt) => `
-              <button
-                type="button"
-                class="sk-draft-card sk-draft-${opt.category}"
-                ${state.canControl ? `data-sk-click="PICK_DRAFT" data-key="${esc(opt.key)}"` : 'disabled'}
-              >
-                <div class="sk-draft-top">
-                  <span style="font-size:2.2rem;">${opt.icon}</span>
-                  <span class="sk-subbadge ${opt.special ? 'sk-subbadge-special' : ''}">${esc(opt.badge)}</span>
-                </div>
-                <div>
-                  <h3 style="font-size:1.4rem; margin-bottom:6px;">${esc(opt.title)}</h3>
-                  <p style="font-size:0.92rem; opacity:0.92;">${esc(opt.summary)}</p>
-                </div>
+              <button type="button" class="sk-btn sk-btn-${opt.category}" style="padding:18px 16px; justify-content:space-between;" data-sk-click="PICK_DRAFT" data-key="${esc(opt.key)}">
+                <span>${opt.icon} ${esc(opt.title)}</span>
+                <span class="sk-subbadge ${opt.special ? 'sk-subbadge-special' : ''}">${esc(opt.badge)}</span>
               </button>`
             )
             .join('')}
+        </div>`;
+    }
+
+    if (state.phase === 'event_active' && state.currentEvent) {
+      const ev = state.currentEvent;
+      const can = state.canControl;
+
+      if (ev.key === 'TIME_BOMB' && ev.stage === 'exploded' && lastExplodedKey !== `${state.monarchIndex}-${state.eventStep}`) {
+        lastExplodedKey = `${state.monarchIndex}-${state.eventStep}`;
+        if (navigator.vibrate) navigator.vibrate([250, 100, 350]);
+      }
+
+      if (ev.key === 'DISTRIBUTE') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(`🍺 ${esc(ev.selectedTargetName)} drinkt ${ev.effectiveSips} slokken!`);
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">🍺 ${esc(ev.selectedTargetName)} drinkt ${ev.effectiveSips} slokken!</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(`${mName} kiest een speler...`);
+        const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+        return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies doelwit (${ev.baseSips} basisslokken):</p>${renderPlayerGrid(others, { allyLock: true, selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button></div>`;
+      }
+
+      if (ev.key === 'MOST_LIKELY') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(`${mName} kiest een speler...`);
+        const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+        return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies doelwit:</p>${renderPlayerGrid(others, { allyLock: true, selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button></div>`;
+      }
+
+      if (ev.key === 'ROCK_PAPER_DRINK') {
+        if (ev.stage === 'pick_duelists') {
+          if (!can) return waitBox(`${mName} kiest 2 duellisten...`);
+          const picked = ev.duelists || [];
+          const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+          return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies 2 duellisten (${picked.length}/2):</p>${renderPlayerGrid(others, { selectedIds: picked, onClickAttr: 'TOGGLE_RPS' })}<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:14px;" data-sk-click="CONFIRM_RPS" ${picked.length !== 2 ? 'disabled' : ''}>✅ Bevestig & Start Duel!</button></div>`;
+        }
+        if (ev.stage === 'choosing') {
+          const isDuelist = state.viewerPlayerId && (ev.duelists || []).includes(state.viewerPlayerId);
+          if (!isDuelist) return waitBox('Steen, Papier, Zat — kijk op het grote scherm!');
+          if (ev.myMove) {
+            return waitBox(`✅ ${RPS_META[ev.myMove].icon} ${RPS_META[ev.myMove].label} bevestigd! Wachten op tegenstander...`);
+          }
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">Kies jouw zet:</p><div class="sk-rps-move-grid">${['ROCK', 'PAPER', 'SCISSORS']
+            .map(
+              (m) => `<button type="button" class="sk-rps-move-btn ${rpsDraftMove === m ? 'selected' : ''}" data-sk-click="RPS_DRAFT_MOVE" data-move="${m}"><span style="font-size:2rem;">${RPS_META[m].icon}</span><span>${RPS_META[m].label}</span></button>`
+            )
+            .join('')}</div><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="RPS_CONFIRM_MOVE" ${!rpsDraftMove ? 'disabled' : ''}>✅ Bevestig keuze</button></div>`;
+        }
+        if (ev.stage === 'resolved') {
+          const msg = ev.result?.calloutMain || 'Bekijk de uitslag op het grote scherm!';
+          if (!can) return waitBox(esc(msg));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(msg)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+      }
+
+      if (ev.key === 'LOSER' || ev.key === 'CURSE' || ev.key === 'COWBOY') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(`${mName} maakt een keuze...`);
+        const list = (ev.key === 'LOSER' || ev.key === 'CURSE')
+          ? state.players.filter((p) => p.id !== state.activeMonarch?.id)
+          : state.players;
+        return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies een speler:</p>${renderPlayerGrid(list, { selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-${ev.category}" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig keuze</button></div>`;
+      }
+
+      if (ev.key === 'PAYBACK') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(`${mName} kiest een doelwit voor Wraak...`);
+        const curMult = ev.draftMultiplier === 2 ? 2 : 1;
+        const selectedCand = ev.candidates.find((c) => c.playerId === ev.draftTargetId);
+        const previewSips = selectedCand ? selectedCand.maxSip * curMult : 0;
+        return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">Kies doelwit & straf:</p><div class="sk-player-grid" style="margin-bottom:12px;">${ev.candidates
+          .map(
+            (c) => `<button type="button" class="sk-player-btn ${ev.draftTargetId === c.playerId ? 'selected' : ''}" data-sk-click="PAYBACK_TARGET" data-pid="${esc(c.playerId)}"><span style="font-size:1.5rem;">${esc(c.avatar || '🍺')}</span><span>${esc(c.name)}</span><span class="sk-pill sk-pill-red" style="font-size:0.7rem;">Schuld: ${c.maxSip}</span></button>`
+          )
+          .join('')}</div><div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px;"><button type="button" class="btn ${curMult === 1 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="PAYBACK_MULT" data-mult="1">1× (${selectedCand ? selectedCand.maxSip : '?'})</button><button type="button" class="btn ${curMult === 2 ? 'btn-primary' : 'btn-secondary'}" style="${curMult === 2 ? 'background:var(--sk-aggression); color:#fff;' : ''}" data-sk-click="PAYBACK_MULT" data-mult="2">2× (${selectedCand ? selectedCand.maxSip * 2 : '?'})</button></div><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="PAYBACK_CONFIRM" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig Wraak (${previewSips})</button></div>`;
+      }
+
+      if (ev.key === 'ELIMINATION') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox('👑 Eliminatie duel aan tafel!');
+        if (ev.stage === 'pick_target') {
+          const eligible = state.players.filter((p) => ev.eligibleTargetIds.includes(p.id));
+          return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies doelwit voor Eliminatie:</p>${renderPlayerGrid(eligible, { selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-AGGRESSION" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig uitdager</button></div>`;
+        }
+        const target = state.players.find((p) => p.id === ev.targetId);
+        return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><p style="text-align:center; font-weight:700;">Wie won het Eliminatie-duel?</p><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="ELIM_WINNER" data-winner="MONARCH">👑 ${mName} wint</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="ELIM_WINNER" data-winner="CHALLENGER">🛡️ ${esc(target?.name)} wint</button></div>`;
+      }
+
+      if (ev.key === 'ALLIANCE') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Vredesverdrag gesloten!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(`${mName} kiest een bondgenoot...`);
+        const eligible = state.players.filter((p) => ev.eligibleTargetIds.includes(p.id));
+        return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies bondgenoot:</p>${renderPlayerGrid(eligible, { selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig alliantie</button></div>`;
+      }
+
+      if (ev.key === 'BLOOD_DEAL') {
+        if (ev.stage === 'pick_victim') {
+          if (!can) return waitBox(`${mName} kiest een slachtoffer voor de Bloeddeal...`);
+          const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+          return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies slachtoffer (${ev.stakeSips} slokken):</p>${renderPlayerGrid(others, { allyLock: true, selectedIds: ev.draftVictimId ? [ev.draftVictimId] : [], onClickAttr: 'BD_SELECT_VICTIM' })}<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:14px;" data-sk-click="BD_CONFIRM_VICTIM" ${!ev.draftVictimId ? 'disabled' : ''}>✅ Bevestig Bloeddeal</button></div>`;
+        }
+        if (ev.stage === 'victim_drinking') {
+          const victim = state.players.find((p) => p.id === ev.victimId);
+          if (!can) return waitBox(`🍺 ${esc(victim?.name)} drinkt ${ev.paidSips} inzet-slokken!`);
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">🍺 Heeft ${esc(victim?.name)} de ${ev.paidSips} slokken gedronken?</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="BD_VICTIM_DRANK">✅ Slokken gedronken → Naar vergelding</button></div>`;
+        }
+        if (ev.stage === 'pick_revenge') {
+          const isVictim = state.viewerPlayerId === ev.victimId;
+          if (!isVictim) {
+            const victim = state.players.find((p) => p.id === ev.victimId);
+            return waitBox(`🩸 ${esc(victim?.name)} kiest een vergeldingsdoelwit...`);
+          }
+          const targets = state.players.filter((p) => p.id !== ev.victimId);
+          return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies doelwit voor ${ev.revengeSips} vergeldingsslokken:</p>${renderPlayerGrid(targets, { selectedIds: ev.draftRevengeId ? [ev.draftRevengeId] : [], onClickAttr: 'BD_SELECT_REVENGE' })}<button type="button" class="sk-btn sk-btn-POLITICS" style="margin-top:14px;" data-sk-click="BD_CONFIRM_REVENGE" ${!ev.draftRevengeId ? 'disabled' : ''}>✅ Bevestig vergelding</button></div>`;
+        }
+        if (ev.stage === 'revenge_drinking') {
+          const revTarget = state.players.find((p) => p.id === ev.revengeTargetId);
+          if (!can) return waitBox(`🍺 ${esc(revTarget?.name)} drinkt ${ev.revengePaidSips} vergeldingsslokken!`);
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">🍺 Heeft ${esc(revTarget?.name)} de ${ev.revengePaidSips} slokken gedronken?</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="BD_REVENGE_DRANK">✅ Slokken gedronken → Volgend Event</button></div>`;
+        }
+      }
+
+      if (ev.key === 'MANDATE_EXTENSION') {
+        if (ev.stage === 'ready') {
+          if (!can) return waitBox(`${mName} opent zo de stemming voor Het Eeuwige Bewind...`);
+          return `<div class="card" style="text-align:center;"><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_OPEN">🗳️ Open de stemming</button></div>`;
+        }
+        if (ev.stage === 'counting') {
+          return waitBox('🗳️ Alle stemmen zijn binnen! Kijk op het grote scherm...');
+        }
+        if (ev.stage === 'resolved') {
+          const msg = ev.result?.calloutMain || 'Bekijk de uitslag op het grote scherm!';
+          if (!can) return waitBox(esc(msg));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(msg)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        const isVoter = state.viewerPlayerId && ev.eligibleVoterIds.includes(state.viewerPlayerId);
+        const isAlly = state.viewerPlayerId && state.viewerPlayerId === ev.allyId;
+        if (isVoter && !ev.myVote) {
+          return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><p style="text-align:center; font-weight:700;">Breng jouw anonieme stem uit:</p><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_VOTE" data-vote="KEEP">👑 LAAT REGEREN</button><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="MANDATE_VOTE" data-vote="DEPOSE" ${isAlly ? 'disabled' : ''}>${isAlly ? '🔒 BONDGENOOT' : '⚔️ ZET AF'}</button></div>`;
+        }
+        if (can) {
+          return `<div class="card" style="text-align:center;"><p style="margin-bottom:12px; color:var(--text-muted);">${ev.votedCount}/${ev.eligibleVoterIds.length} stemmen binnen</p><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="MANDATE_CLOSE">Stemming afsluiten</button></div>`;
+        }
+        return waitBox(ev.myVote ? '✅ Stem uitgebracht! Kijk op het grote scherm...' : 'Stemming bezig...');
+      }
+
+      if (ev.key === 'ALL_OR_NOTHING') {
+        if (!can) return waitBox(`${mName} speelt Alles of Niets...`);
+        const curColor = ev.draftColor || 'RED';
+        const curStake = ev.draftStake ?? 0;
+        const curChance = ev.winChanceLabel || '50%';
+        if (ev.stage === 'setup') {
+          return `<div class="card" style="text-align:center;"><div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;"><button type="button" class="sk-btn ${curColor === 'RED' ? 'sk-btn-AGGRESSION' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="RED">♥ ♦ ROOD</button><button type="button" class="sk-btn ${curColor === 'BLACK' ? 'sk-btn-GENERAL' : 'btn-secondary'}" data-sk-click="AON_COLOR" data-color="BLACK">♠ ♣ ZWART</button></div><div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px;"><button type="button" class="btn ${curStake === 0 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="0">0 (50%)</button><button type="button" class="btn ${curStake === 1 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="1">1 (55%)</button><button type="button" class="btn ${curStake === 2 ? 'btn-primary' : 'btn-secondary'}" data-sk-click="AON_STAKE" data-stake="2">2 (62,5%)</button></div><button type="button" class="sk-btn sk-btn-STRATEGY" data-sk-click="AON_DRAW">🎴 TREK DE KAART (${curChance})</button></div>`;
+        }
+        return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${ev.won ? '🔥 HOOGMOED (2× schade) actief!' : '💀 Afgezet!'}</p><button type="button" class="sk-btn sk-btn-STRATEGY" data-sk-click="AON_NEXT">${ev.won ? '✅ Verder met 2× schade →' : '✅ Aanvaard je lot → Naar De Courant'}</button></div>`;
+      }
+
+      if (ev.key === 'TIME_BOMB') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!can) return waitBox(ev.stage === 'exploded' ? '💥 BOEM! Kijk op het grote scherm!' : '💣 De Tijdbom!');
+        if (ev.stage === 'ready') return `<div class="card"><button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="BOMB_START">💣 START DE TIJDBOM!</button></div>`;
+        if (ev.stage === 'ticking') return `<div class="card"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="BOMB_FORCE">💥 Laat direct ontploffen</button></div>`;
+        return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">Wie had de bom?</p>${renderPlayerGrid(state.players, { selectedIds: ev.draftTargetId ? [ev.draftTargetId] : [], onClickAttr: 'SELECT_TARGET_EVENT' })}<button type="button" class="sk-btn sk-btn-CHAOS" style="margin-top:14px;" data-sk-click="CONFIRM_TARGET_EVENT" ${!ev.draftTargetId ? 'disabled' : ''}>✅ Bevestig slachtoffer</button></div>`;
+      }
+
+      if (ev.key === 'FUCK_THE_DEALER') {
+        const dealerCardBox = ev.secretCard && ev.stage !== 'resolved'
+          ? `<div style="text-align:center; margin-bottom:12px;"><p style="font-size:0.85rem; color:#ea80fc; font-weight:700;">🔒 Jouw geheime Dealer-kaart: ${esc(ev.secretCard.label)}</p><div class="sk-card-wrap"><img src="${ev.secretCard.image}" class="sk-card-img" style="width:105px;" /></div></div>`
+          : '';
+        if (ev.stage === 'pick_challenger') {
+          if (!can) return waitBox(`${mName} kiest een uitdager voor Fuck the Dealer...`);
+          const others = state.players.filter((p) => p.id !== state.activeMonarch?.id);
+          return `<div class="card">${dealerCardBox}<p style="text-align:center; font-weight:700; margin-bottom:12px;">Kies uitdager:</p>${renderPlayerGrid(others, { selectedIds: ev.draftChallengerId ? [ev.draftChallengerId] : [], onClickAttr: 'FTD_SELECT_CHALLENGER' })}<button type="button" class="sk-btn sk-btn-CHAOS" style="margin-top:14px;" data-sk-click="FTD_CONFIRM_CHALLENGER" ${!ev.draftChallengerId ? 'disabled' : ''}>✅ Bevestig uitdager</button></div>`;
+        }
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (state.viewerPlayerId === ev.challengerId) {
+          return `<div class="card"><p style="text-align:center; font-weight:700; margin-bottom:12px;">${ev.stage === 'guess_1' ? 'Poging 1 — Raad de kaart (raak = 5 slokken Dealer):' : `Gok 1 was ${esc(ev.firstGuessLabel)} • Tip: ${ev.hint}! Raad opnieuw:`}</p><div class="sk-rank-grid">${RANK_OPTIONS.map((r) => {
+            const impossible = ev.stage === 'guess_2' && ev.firstGuess && (
+              (ev.hint === 'HOGER' && r.v <= ev.firstGuess) ||
+              (ev.hint === 'LAGER' && r.v >= ev.firstGuess)
+            );
+            return `<button type="button" class="sk-rank-btn" ${impossible ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : `data-sk-click="FTD_GUESS" data-rank="${r.v}"`}>${r.l}</button>`;
+          }).join('')}</div></div>`;
+        }
+        if (can && dealerCardBox) {
+          return `<div class="card" style="text-align:center;">${dealerCardBox}<p style="color:var(--text-muted);">Wachten op de gok van de uitdager...</p></div>`;
+        }
+        return waitBox('Fuck the Dealer — kijk op het grote scherm!');
+      }
+
+      if (ev.key === 'HIGHER_LOWER_TRAIN') {
+        if (ev.stage === 'resolved') {
+          if (!can) return waitBox(esc(ev.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(ev.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        const turnPid = ev.turnOrder[ev.turnIndex % ev.turnOrder.length];
+        if (state.viewerPlayerId !== turnPid) {
+          const turnPlayer = state.players.find((p) => p.id === turnPid);
+          return waitBox(`🚂 ${esc(turnPlayer?.name || 'Speler')} is aan de beurt — kijk op het grote scherm!`);
+        }
+        return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">Huidige kaart: <strong>${esc(ev.currentCard?.label)}</strong> • Pot: ${ev.pot} slokken</p><div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="HIGHER">⬆️ HOGER</button><button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="HLT_GUESS" data-guess="LOWER">⬇️ LAGER</button></div></div>`;
+      }
+
+      if (ev.key === 'DILEMMA') {
+        if (ev.stage === 'ready') {
+          if (!can) return waitBox(`${mName} start zo Het Dilemma...`);
+          return `<div class="card" style="text-align:center;"><button type="button" class="sk-btn sk-btn-CHAOS" data-sk-click="DILEMMA_OPEN">⚖️ Start Het Dilemma</button></div>`;
+        }
+        if (ev.stage === 'counting') {
+          return waitBox('⚖️ Alle stemmen zijn binnen! Kijk op het grote scherm...');
+        }
+        if (ev.stage === 'resolved') {
+          const msg = ev.result?.calloutMain || 'Bekijk de uitslag op het grote scherm!';
+          if (!can) return waitBox(esc(msg));
+          return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(msg)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="EVENT_CONTINUE">Volgend Event →</button></div>`;
+        }
+        if (!ev.myVote) {
+          return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><p style="text-align:center; font-weight:700;">Maak jouw keuze:</p><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="DILEMMA_VOTE" data-choice="A">🅰️ ${esc(ev.optionA || 'Optie A')}</button><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="DILEMMA_VOTE" data-choice="B">🅱️ ${esc(ev.optionB || 'Optie B')}</button>${can ? `<button type="button" class="btn btn-secondary btn-sm" data-sk-click="DILEMMA_CLOSE">Stemming vroegtijdig sluiten</button>` : ''}</div>`;
+        }
+        if (can) {
+          return `<div class="card" style="text-align:center;"><p style="color:var(--sk-gold); font-weight:700; margin-bottom:12px;">✅ Optie ${ev.myVote} gekozen (${ev.votedCount}/${state.players.length})</p><button type="button" class="btn btn-secondary" data-sk-click="DILEMMA_CLOSE">Stemming vroegtijdig sluiten</button></div>`;
+        }
+        return waitBox(`✅ Optie ${ev.myVote} gekozen! Kijk op het grote scherm...`);
+      }
+    }
+
+    if (state.phase === 'event_summary') {
+      if (!state.canControl) return waitBox('Bekijk de uitslag op het grote scherm!');
+      return `<div class="card"><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="CONTINUE_SUMMARY">Volgend Event →</button></div>`;
+    }
+
+    if (state.phase === 'incident' && state.currentIncident) {
+      if (!state.canControl) return waitBox(`${mName} beslist over het incident...`);
+      const inc = state.currentIncident;
+      if (inc.type === 'BETRAYAL') {
+        return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="INCIDENT_CHOICE" data-choice="BETRAY">🗡️ VERRAAD (+3 slokken)</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="INCIDENT_CHOICE" data-choice="LOYAL">🤝 BLIJF LOYAAL</button></div>`;
+      }
+      return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="INCIDENT_CHOICE" data-choice="REVENGE">⚡ WRAAK (${inc.revengeBaseSips} slokken)</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="INCIDENT_CHOICE" data-choice="MERCY">🕊️ GENADE</button></div>`;
+    }
+
+    if (state.phase === 'rebellion' && state.rebellionState) {
+      const rb = state.rebellionState;
+      if (!rb.rolled) {
+        const isEligible = state.viewerPlayerId && rb.eligibleRebelIds.includes(state.viewerPlayerId);
+        const isJoined = state.viewerPlayerId && rb.rebelIds.includes(state.viewerPlayerId);
+        const probPct = Math.round((rb.rebelIds.length / state.players.length) * 100);
+        if (isEligible && !isJoined) {
+          return `<div class="card"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="REBEL_JOIN">🔥 SLUIT AAN ALS REBEL (+2 slokken)</button></div>`;
+        }
+        if (state.canControl) {
+          return `<div class="card"><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="REBEL_ROLL">🎲 ROL DE REVOLUTIE (${probPct}%)</button></div>`;
+        }
+        return waitBox(isJoined ? '🔥 Jij rebelleert! Kijk op het grote scherm...' : 'Kansopstand bezig...');
+      }
+      if (state.canControl) {
+        return `<div class="card"><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="REBEL_CONT">Verder →</button></div>`;
+      }
+      return waitBox('Bekijk de uitslag van de opstand op het grote scherm!');
+    }
+
+    if (state.phase === 'round_recap') {
+      if (!state.canControl) return waitBox('Lees De Skinnamarink Courant op het grote scherm!');
+      return `<div class="card"><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="FINISH_RECAP">👑 DRAAG DE TROON OVER</button></div>`;
+    }
+
+    if (state.phase === 'small_player_tax') {
+      if (!state.canControl) return waitBox('Kleine Speler Belasting op het grote scherm!');
+      return `<div class="card"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="ACCEPT_TAX">Belasting Betaald → Volgende Monarch</button></div>`;
+    }
+
+    return waitBox('🏆 Einde van het spel — bekijk de eindstand op het grote scherm!');
+  }
+
+  function renderSkinnama(container, state, sendAction) {
+    if (!container || !state) return;
+
+    // Livingroom phone controller: minimal choice buttons only!
+    if (!state.isHost && state.screenMode === 'livingroom') {
+      container.innerHTML = `<div class="sk-shell">${renderLivingroomPhone(state)}</div>`;
+      bindSkinnamaClicks(container, state, sendAction);
+      return;
+    }
+
+    // If a suspense/reveal animation is active, keep the event banner pinned at top!
+    const shellClass = state.isDisplayOnly ? 'sk-shell sk-tv' : 'sk-shell';
+    if (state.revealState) {
+      const hasEventHero = state.phase === 'event_active' && state.currentEvent;
+      const revealStageClass = hasEventHero ? 'sk-stage sk-stage-active' : 'sk-stage';
+      const heroHtml = hasEventHero ? renderEventHero(state.currentEvent) : '';
+      container.innerHTML = `<div class="${shellClass}">${renderStatusBar(state)}<div class="${revealStageClass}">${heroHtml}${renderRevealOverlay(state)}</div></div>`;
+      triggerRevealTransitions(container);
+      return;
+    }
+
+    const displayOnly = Boolean(state.isDisplayOnly);
+    let bodyHtml = '';
+
+    // 1. THRONE INTRO (Comic Throne Room + Live Koninklijk Tafel-dossier)
+    if (state.phase === 'throne_intro') {
+      const m = state.activeMonarch;
+      const d = state.throneDossier || {
+        received: 0,
+        given: 0,
+        rank: 1,
+        totalPlayers: state.players.length || 1,
+        topDebtors: [],
+        allyName: null
+      };
+
+      const drinksSub = d.received === 0
+        ? 'Nog helemaal droog aan de bar!'
+        : `Plek #${d.rank} van ${d.totalPlayers}`;
+
+      const debtHtml = d.topDebtors && d.topDebtors.length > 0
+        ? `<div class="sk-dossier-main sk-dossier-list">${d.topDebtors
+            .map((debt) => `<div>${esc(debt.avatar)} ${esc(debt.name)} <span class="sk-dossier-amt">(${debt.totalDebt} slokken)</span></div>`)
+            .join('')}</div>
+           <div class="sk-dossier-sub">Wraak mogelijk tijdens jouw bewind!</div>`
+        : `<div class="sk-dossier-main">Geen schulden</div>
+           <div class="sk-dossier-sub">Schone lei — jij mag het eerste schot lossen!</div>`;
+
+      const statusParts = [];
+      if (state.currentLoserName) {
+        statusParts.push(`<div>🎯 Loser: <strong>${esc(state.currentLoserName)}</strong> (2×)</div>`);
+      }
+      if (d.allyName) {
+        statusParts.push(`<div>🤝 Bondgenoot: <strong>${esc(d.allyName)}</strong></div>`);
+      } else if (state.alliances && state.alliances.length > 0) {
+        statusParts.push(`<div>🤝 ${state.alliances.length} ${state.alliances.length === 1 ? 'alliantie' : 'allianties'} actief</div>`);
+      }
+      const statusHtml = statusParts.length > 0
+        ? `<div class="sk-dossier-main sk-dossier-list">${statusParts.join('')}</div>
+           <div class="sk-dossier-sub">Actuele politieke balans aan tafel</div>`
+        : `<div class="sk-dossier-main">Alles ligt open</div>
+           <div class="sk-dossier-sub">Nog geen Loser of bondjes — alles ligt open!</div>`;
+
+      bodyHtml = `
+        <div class="sk-throne-hero">
+          <img src="/img/events/throne_bg.jpg" alt="" class="sk-throne-art-bg" onerror="this.style.display='none'" />
+          <div class="sk-throne-hero-content">
+            <div class="sk-pill sk-pill-gold sk-throne-kicker">👑 NIEUWE SKINNAMARINK • MONARCH ${state.monarchIndex + 1} / ${state.totalMonarchs}</div>
+            <h2 class="sk-throne-name">${esc(m?.avatar)} ${esc(m?.name)}</h2>
+            <div class="sk-reign-steps">
+              <span class="sk-reign-step">1. Keuze</span>
+              <span class="sk-reign-arrow">→</span>
+              <span class="sk-reign-step">2. Minigame</span>
+              <span class="sk-reign-arrow">→</span>
+              <span class="sk-reign-step">3. Keuze</span>
+              <span class="sk-reign-arrow">→</span>
+              <span class="sk-reign-step">4. Finale</span>
+            </div>
+          </div>
         </div>
-        ${state.canControl ? '<p style="text-align:center; color:var(--text-muted); font-size:0.9rem;">Tik op een kaart om een keuze te maken</p>' : ''}`;
+        <div class="card sk-throne-dossier-card">
+          <div class="sk-dossier-grid">
+            <div class="sk-dossier-tile gold">
+              <div class="sk-dossier-label">🍺 Slokkenstand</div>
+              <div class="sk-dossier-main">${d.received} ${d.received === 1 ? 'slok' : 'slokken'} op</div>
+              <div class="sk-dossier-sub">${drinksSub}</div>
+            </div>
+            <div class="sk-dossier-tile red">
+              <div class="sk-dossier-label">⚡ Openstaande Rekeningen</div>
+              ${debtHtml}
+            </div>
+            <div class="sk-dossier-tile blue">
+              <div class="sk-dossier-label">🏛️ Tafelstatus</div>
+              ${statusHtml}
+            </div>
+          </div>
+          <div class="sk-throne-action">
+            ${
+              state.canControl
+                ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="ENTER_THRONE">👑 BETREED DE TROON</button>`
+                : `<div class="sk-throne-wait-pill">👑 ${esc(m?.name)} — tik op je telefoon om de troon te bestijgen</div>`
+            }
+          </div>
+        </div>`;
+    }
+
+    // 2. EVENT CHOICE (2 Contrasting Cards + Card-Deal Entrance + Opkijk-delay + Pixel-Exact Morph Transition)
+    else if (state.phase === 'event_choice') {
+      rpsDraftMove = null;
+      const chosenKey = state.chosenDraftKey || null;
+      const chosenOpt = chosenKey ? (state.draftOptions || []).find((o) => o.key === chosenKey) : null;
+      const dealSig = `${state.monarchIndex}-${state.eventStep}-${(state.draftOptions || []).map((o) => o.key).join('|')}`;
+      const isFreshDeal = !chosenKey && lastChoiceDealSig !== dealSig;
+      if (!chosenKey) {
+        lastChoiceDealSig = dealSig;
+      }
+      const headingClass = chosenKey ? 'sk-choice-heading-out' : isFreshDeal ? 'sk-choice-heading-in' : '';
+      bodyHtml = `
+        <div style="text-align:center;" class="${headingClass}">
+          <h2 class="sk-choice-heading">${
+            chosenOpt
+              ? `👑 ${esc(state.activeMonarch?.name)} kiest: ${esc(chosenOpt.title)}!`
+              : state.canControl
+                ? 'Kies jouw volgende zet'
+                : `${esc(state.activeMonarch?.name)} maakt een keuze...`
+          }</h2>
+        </div>
+        <div class="sk-draft-grid">
+          ${state.draftOptions
+            .map((opt, idx) => {
+              const isChosen = chosenKey && opt.key === chosenKey;
+              const isDismissed = chosenKey && opt.key !== chosenKey;
+              const dealClass = isFreshDeal ? (idx === 0 ? 'sk-draft-deal-left' : 'sk-draft-deal-right') : '';
+              const morphClass = isChosen ? 'sk-draft-morph-chosen' : isDismissed ? 'sk-draft-dismissed' : `sk-draft-awaiting ${dealClass}`;
+              const artUrl = EVENT_ART[opt.key];
+              const artClass = artUrl ? 'sk-draft-illustrated' : '';
+              const inner = `
+                ${artUrl ? `<img src="${artUrl}" alt="${esc(opt.title)}" class="sk-draft-art-bg" />` : ''}
+                <div class="sk-draft-top">
+                  ${artUrl ? '<span></span>' : renderCategoryEmblem(opt.category, 'sk-draft-emblem', opt.icon)}
+                  <span class="sk-subbadge ${isChosen ? 'sk-pill-gold' : opt.special ? 'sk-subbadge-special' : ''}">${isChosen ? '✅ GEKOZEN!' : esc(opt.badge)}</span>
+                </div>
+                <div>
+                  <h3 style="font-size:1.4rem; margin-bottom:6px; text-shadow:0 2px 10px rgba(0,0,0,0.65);">${esc(opt.title)}</h3>
+                  <p style="font-size:0.92rem; opacity:0.95; text-shadow:0 2px 8px rgba(0,0,0,0.65);">${esc(opt.summary)}</p>
+                </div>`;
+              if (displayOnly || !state.canControl || chosenKey) {
+                return `<div class="sk-draft-card sk-draft-${opt.category} ${artClass} ${morphClass}" ${isChosen ? 'data-morph-to-banner="1"' : ''} style="cursor:default;">${inner}</div>`;
+              }
+              return `<button type="button" class="sk-draft-card sk-draft-${opt.category} ${artClass} ${morphClass}" data-sk-click="PICK_DRAFT" data-key="${esc(opt.key)}">${inner}</button>`;
+            })
+            .join('')}
+        </div>
+        ${state.canControl && !chosenKey ? '<p style="text-align:center; color:var(--text-muted); font-size:0.9rem;">Tik op een kaart om een keuze te maken</p>' : ''}`;
     }
 
     // 3. ACTIVE EVENT
     else if (state.phase === 'event_active') {
+      const eventSig = `${state.monarchIndex}-${state.eventStep}-${state.currentEvent?.key}`;
+      const isFreshEnter = lastEnteredEventSig !== eventSig;
+      lastEnteredEventSig = eventSig;
       bodyHtml = renderActiveEvent(state);
+      if (isFreshEnter) {
+        bodyHtml = `<div class="sk-stage-enter-body">${bodyHtml}</div>`;
+      }
     }
 
     // 4. EVENT SUMMARY
     else if (state.phase === 'event_summary' && state.lastSummary) {
       const s = state.lastSummary;
+      let voteBarsHtml = '';
+      if (s.voteResult) {
+        const vr = s.voteResult;
+        const leftBarClass = vr.category === 'CHAOS' ? 'chaos' : 'left';
+        const rightBarClass = vr.category === 'CHAOS' ? 'chaos' : 'right';
+        voteBarsHtml = `
+          <div class="sk-vote-bars" style="margin-bottom:18px;">
+            <div>
+              <div style="display:flex; justify-content:space-between; font-weight:700;">
+                <span>${esc(vr.leftLabel)}</span>
+                <span class="mono">${vr.leftCount} (${vr.leftPct}%)</span>
+              </div>
+              <div class="sk-vote-bar-track">
+                <div class="sk-vote-bar-fill ${leftBarClass}" data-animate-width="${vr.leftPct}"></div>
+              </div>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; font-weight:700;">
+                <span>${esc(vr.rightLabel)}</span>
+                <span class="mono">${vr.rightCount} (${vr.rightPct}%)</span>
+              </div>
+              <div class="sk-vote-bar-track">
+                <div class="sk-vote-bar-fill ${rightBarClass}" data-animate-width="${vr.rightPct}"></div>
+              </div>
+            </div>
+          </div>`;
+      }
       bodyHtml = `
         <div class="sk-hero sk-hero-${s.category || 'GENERAL'}">
           <h2>${esc(s.title)}</h2>
@@ -562,6 +1876,7 @@
         </div>
         <div class="card" style="text-align:center;">
           ${s.card ? `<div class="sk-card-wrap"><img src="${s.card.image}" class="sk-card-img" /></div>` : ''}
+          ${voteBarsHtml}
           <p style="color:var(--text-muted); margin-bottom:18px;">${esc(s.detail)}</p>
           ${
             state.canControl
@@ -574,14 +1889,17 @@
     // 5. INCIDENT (Payback / Betrayal)
     else if (state.phase === 'incident' && state.currentIncident) {
       const inc = state.currentIncident;
+      const incSig = `INC-${state.monarchIndex}-${state.eventStep}-${inc.type}-${inc.targetId}`;
+      const enterClass = lastPlotEnterSig !== incSig ? 'sk-screen-enter' : '';
+      lastPlotEnterSig = incSig;
       if (inc.type === 'BETRAYAL') {
         bodyHtml = `
-          <div class="sk-hero sk-hero-AGGRESSION">
+          <div class="sk-hero sk-hero-AGGRESSION ${enterClass}">
             <div class="sk-hero-icon">💔</div>
             <h2>INCIDENT: VERTROUWENSBREUK!</h2>
             <p>Je hebt een actieve alliantie met ${esc(inc.targetName)}. Blijf je loyaal of pleeg je verraad?</p>
           </div>
-          <div class="card">
+          <div class="card ${enterClass}">
             ${
               state.canControl
                 ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
@@ -593,12 +1911,12 @@
           </div>`;
       } else {
         bodyHtml = `
-          <div class="sk-hero sk-hero-AGGRESSION">
+          <div class="sk-hero sk-hero-AGGRESSION ${enterClass}">
             <div class="sk-hero-icon">⚡</div>
             <h2>INCIDENT: OPENSTAANDE REKENING!</h2>
             <p>${esc(inc.targetName)} heeft jou eerder ${inc.totalDebt} slokken aangesmeerd. Tijd voor wraak of genade?</p>
           </div>
-          <div class="card">
+          <div class="card ${enterClass}">
             ${
               state.canControl
                 ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
@@ -614,18 +1932,21 @@
     // 6. REACTIVE REBELLION
     else if (state.phase === 'rebellion' && state.rebellionState) {
       const rb = state.rebellionState;
+      const rebSig = `REB-${state.monarchIndex}-${state.eventStep}`;
+      const enterClass = lastPlotEnterSig !== rebSig ? 'sk-screen-enter' : '';
+      lastPlotEnterSig = rebSig;
       const isEligible = state.viewerPlayerId && rb.eligibleRebelIds.includes(state.viewerPlayerId);
       const isJoined = state.viewerPlayerId && rb.rebelIds.includes(state.viewerPlayerId);
       const isAlly = state.viewerPlayerId && state.viewerPlayerId === rb.allyId;
       const probPct = Math.round((rb.rebelIds.length / state.players.length) * 100);
 
       bodyHtml = `
-        <div class="sk-hero sk-hero-AGGRESSION">
+        <div class="sk-hero sk-hero-AGGRESSION ${enterClass}">
           <div class="sk-hero-icon">🔥</div>
           <h2>KANSOPSTAND!</h2>
           <p>${esc(state.activeMonarch?.name)} deelde veel te veel slokken uit! Kom in opstand om de monarch direct af te zetten!</p>
         </div>
-        <div class="card" style="text-align:center;">
+        <div class="card ${enterClass}" style="text-align:center;">
           ${
             !rb.rolled
               ? `
@@ -655,41 +1976,47 @@
         </div>`;
     }
 
-    // 7. DE SKINNAMARINK COURANT (Round Recap)
+    // 7. DE SKINNAMARINK COURANT (Round Recap — stamp stays in place, details slide in!)
     else if (state.phase === 'round_recap' && state.recapData) {
       const r = state.recapData;
-      const extraEditie = r.eliminationRecord
-        ? `<div class="sk-courant-extra">🚨 EXTRA EDITIE: ${r.eliminationRecord.monarchWon ? `KROONROVER 👑 — ${esc(r.eliminationRecord.challengerName)} uitgeschakeld!` : `GEFAALDE PUTSCHIST 🤡 — Staatsgreep op ${esc(r.eliminationRecord.challengerName)} mislukt!`}</div>`
-        : '';
-
       bodyHtml = `
-        <div class="sk-courant">
-          <div class="sk-courant-masthead">
-            <div style="font-size:0.75rem; letter-spacing:0.12em; font-weight:800;">HET OFFICIËLE REGEERRAPPORT</div>
-            <h2>🗞️ De Skinnamarink Courant</h2>
-            <div style="font-size:0.9rem; margin-top:4px;">Bewind van <strong>${esc(r.monarchAvatar)} ${esc(r.monarchName)}</strong>${r.abortedEarly ? ' (Vervroegd afgezet!)' : ''}</div>
+        ${renderCourantMasthead(state)}
+        <div class="card sk-courant-body">
+          <div class="sk-courant-stamp">
+            <span class="sk-courant-stamp-icon">${r.archetype.icon}</span>
+            <span>${esc(r.archetype.title)}</span>
           </div>
 
-          ${extraEditie}
+          <div class="sk-courant-details-in">
+            <p class="sk-courant-verdict">${esc(r.archetype.description)}</p>
 
-          <div class="sk-courant-archetype">
-            <div style="font-size:3rem;">${r.archetype.icon}</div>
-            <h3 style="font-size:1.65rem; margin:6px 0; color:#1c1610;">${esc(r.archetype.title)}</h3>
-            <p style="font-size:0.98rem; color:#3e2f1c;">${esc(r.archetype.description)}</p>
+            <div class="sk-courant-stats">
+              <div class="sk-courant-stat gold">
+                <div class="sk-courant-stat-label">🍺 Uitgedeeld</div>
+                <div class="sk-courant-stat-val">${r.sipsGivenTotal}</div>
+              </div>
+              <div class="sk-courant-stat red">
+                <div class="sk-courant-stat-label">🥃 Zelf gedronken</div>
+                <div class="sk-courant-stat-val">${r.sipsReceivedByMonarch}</div>
+              </div>
+              <div class="sk-courant-stat crimson">
+                <div class="sk-courant-stat-label">⚔️ Aanval</div>
+                <div class="sk-courant-stat-val">${r.categoryCounts.AGGRESSION}</div>
+              </div>
+              <div class="sk-courant-stat blue">
+                <div class="sk-courant-stat-label">🤝 Politiek</div>
+                <div class="sk-courant-stat-val">${r.categoryCounts.POLITICS}</div>
+              </div>
+            </div>
+
+            <div class="sk-throne-action">
+              ${
+                state.canControl
+                  ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="FINISH_RECAP">👑 DRAAG DE TROON OVER</button>`
+                  : `<div class="sk-throne-wait-pill">👑 ${esc(r.monarchName)} — draag de troon over op je telefoon</div>`
+              }
+            </div>
           </div>
-
-          <div class="sk-courant-stats">
-            <div class="sk-courant-stat"><strong>${r.sipsGivenTotal}</strong><div style="font-size:0.8rem;">Uitgedeeld</div></div>
-            <div class="sk-courant-stat"><strong>${r.sipsReceivedByMonarch}</strong><div style="font-size:0.8rem;">Zelf gedronken</div></div>
-            <div class="sk-courant-stat"><strong>${r.categoryCounts.AGGRESSION}</strong><div style="font-size:0.8rem;">⚔️ Aanval</div></div>
-            <div class="sk-courant-stat"><strong>${r.categoryCounts.POLITICS}</strong><div style="font-size:0.8rem;">🤝 Politiek</div></div>
-          </div>
-
-          ${
-            state.canControl
-              ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="FINISH_RECAP">👑 DRAAG DE TROON OVER</button>`
-              : `<p style="text-align:center; font-size:0.9rem; color:#5a4630;">Wachten op troonoverdracht...</p>`
-          }
         </div>`;
     }
 
@@ -736,50 +2063,69 @@
               .join('')}
           </div>
           ${
-            state.isHost
+            state.isHost && !displayOnly
               ? `<button type="button" class="sk-btn sk-btn-GENERAL" style="margin-top:20px;" onclick="window.location.reload()">Terug naar Hoofdscherm</button>`
               : ''
           }
         </div>`;
     }
 
-    container.innerHTML = `<div class="sk-shell">${renderStatusBar(state)}${bodyHtml}</div>`;
+    const stageClass = state.phase === 'event_active' ? 'sk-stage sk-stage-active' : 'sk-stage';
+    container.innerHTML = `<div class="${shellClass}">${renderStatusBar(state)}<div class="${stageClass}">${bodyHtml}</div></div>`;
+    triggerRevealTransitions(container);
+    bindSkinnamaClicks(container, state, sendAction);
+  }
 
-    // Bind delegated click actions
+  function bindSkinnamaClicks(container, state, sendAction) {
     container.querySelectorAll('[data-sk-click]').forEach((el) => {
       el.addEventListener('click', () => {
         const act = el.dataset.skClick;
         if (act === 'ENTER_THRONE') sendAction({ type: 'ENTER_THRONE' });
         else if (act === 'PICK_DRAFT') sendAction({ type: 'PICK_DRAFT', eventKey: el.dataset.key });
         else if (act === 'CONTINUE_SUMMARY') sendAction({ type: 'CONTINUE_SUMMARY' });
+        else if (act === 'EVENT_CONTINUE') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONTINUE' });
+        else if (act === 'SELECT_TARGET_EVENT') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: el.dataset.pid });
+        else if (act === 'CONFIRM_TARGET_EVENT') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
         else if (act === 'TARGET_EVENT') sendAction({ type: 'RESOLVE_EVENT', targetId: el.dataset.pid });
         else if (act === 'TOGGLE_RPS') {
-          const pid = el.dataset.pid;
-          if (rpsSelection.includes(pid)) rpsSelection = rpsSelection.filter((x) => x !== pid);
-          else if (rpsSelection.length < 2) rpsSelection.push(pid);
-          renderSkinnama(container, state, sendAction);
+          sendAction({ type: 'RESOLVE_EVENT', sub: 'TOGGLE_DUELIST', playerId: el.dataset.pid });
         } else if (act === 'CONFIRM_RPS') {
-          sendAction({ type: 'RESOLVE_EVENT', duelists: rpsSelection });
-          rpsSelection = [];
-        } else if (act === 'RPS_LOSER') sendAction({ type: 'RESOLVE_EVENT', loserId: el.dataset.pid });
-        else if (act === 'PAYBACK_EXEC') sendAction({ type: 'RESOLVE_EVENT', targetId: el.dataset.pid, multiplier: Number(el.dataset.mult) });
+          rpsDraftMove = null;
+          sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_DUELISTS' });
+        } else if (act === 'RPS_DRAFT_MOVE') {
+          rpsDraftMove = el.dataset.move;
+          renderSkinnama(container, state, sendAction);
+        } else if (act === 'RPS_CONFIRM_MOVE') {
+          if (!rpsDraftMove) return;
+          const chosen = rpsDraftMove;
+          rpsDraftMove = null;
+          sendAction({ type: 'RESOLVE_EVENT', sub: 'PICK_MOVE', move: chosen });
+        } else if (act === 'BD_SELECT_VICTIM') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_VICTIM', targetId: el.dataset.pid });
+        else if (act === 'BD_CONFIRM_VICTIM') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_VICTIM' });
+        else if (act === 'BD_VICTIM_DRANK') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_VICTIM_DRANK' });
+        else if (act === 'BD_SELECT_REVENGE') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_REVENGE', targetId: el.dataset.pid });
+        else if (act === 'BD_CONFIRM_REVENGE') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_REVENGE' });
+        else if (act === 'BD_REVENGE_DRANK') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_REVENGE_DRANK' });
+        else if (act === 'PAYBACK_TARGET') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_CONFIG', targetId: el.dataset.pid });
+        else if (act === 'PAYBACK_MULT') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_CONFIG', multiplier: Number(el.dataset.mult) });
+        else if (act === 'PAYBACK_CONFIRM') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_WRAAK' });
         else if (act === 'ELIM_WINNER') sendAction({ type: 'RESOLVE_EVENT', winner: el.dataset.winner });
+        else if (act === 'MANDATE_OPEN') sendAction({ type: 'RESOLVE_EVENT', sub: 'OPEN_VOTE' });
         else if (act === 'MANDATE_VOTE') sendAction({ type: 'RESOLVE_EVENT', sub: 'VOTE', vote: el.dataset.vote });
         else if (act === 'MANDATE_CLOSE') sendAction({ type: 'RESOLVE_EVENT', sub: 'CLOSE_VOTE' });
-        else if (act === 'AON_COLOR') {
-          aonColor = el.dataset.color;
-          renderSkinnama(container, state, sendAction);
-        } else if (act === 'AON_STAKE') {
-          aonStake = Number(el.dataset.stake);
-          renderSkinnama(container, state, sendAction);
-        } else if (act === 'AON_DRAW') sendAction({ type: 'RESOLVE_EVENT', color: aonColor, stake: aonStake });
+        else if (act === 'AON_COLOR') sendAction({ type: 'RESOLVE_EVENT', sub: 'SET_CONFIG', color: el.dataset.color });
+        else if (act === 'AON_STAKE') sendAction({ type: 'RESOLVE_EVENT', sub: 'SET_CONFIG', stake: Number(el.dataset.stake) });
+        else if (act === 'AON_DRAW') sendAction({ type: 'RESOLVE_EVENT', sub: 'DRAW' });
         else if (act === 'AON_NEXT') sendAction({ type: 'RESOLVE_EVENT' });
         else if (act === 'BOMB_START') sendAction({ type: 'RESOLVE_EVENT', sub: 'START' });
         else if (act === 'BOMB_FORCE') sendAction({ type: 'RESOLVE_EVENT', sub: 'FORCE_EXPLODE' });
         else if (act === 'BOMB_LOSER') sendAction({ type: 'RESOLVE_EVENT', sub: 'PICK_LOSER', targetId: el.dataset.pid });
+        else if (act === 'FTD_SELECT_CHALLENGER') sendAction({ type: 'RESOLVE_EVENT', sub: 'SELECT_CHALLENGER', targetId: el.dataset.pid });
+        else if (act === 'FTD_CONFIRM_CHALLENGER') sendAction({ type: 'RESOLVE_EVENT', sub: 'CONFIRM_CHALLENGER' });
         else if (act === 'FTD_GUESS') sendAction({ type: 'RESOLVE_EVENT', rankValue: Number(el.dataset.rank) });
         else if (act === 'HLT_GUESS') sendAction({ type: 'RESOLVE_EVENT', guess: el.dataset.guess });
         else if (act === 'HLT_STOP') sendAction({ type: 'RESOLVE_EVENT', sub: 'STOP' });
+        else if (act === 'DILEMMA_OPEN') sendAction({ type: 'RESOLVE_EVENT', sub: 'OPEN_VOTE' });
         else if (act === 'DILEMMA_VOTE') sendAction({ type: 'RESOLVE_EVENT', sub: 'VOTE', choice: el.dataset.choice });
         else if (act === 'DILEMMA_CLOSE') sendAction({ type: 'RESOLVE_EVENT', sub: 'CLOSE_VOTE' });
         else if (act === 'INCIDENT_CHOICE') sendAction({ type: 'RESOLVE_INCIDENT', choice: el.dataset.choice });

@@ -3,45 +3,109 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KroegQuiz — Live Pubquiz aan de Bar</title>
+  <title>Spellendoos — Kies je Spel of Schuif Aan</title>
   <link rel="stylesheet" href="/css/style.css" />
+  <style>
+    .hub-join-card {
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      border-color: rgba(229, 169, 59, 0.35);
+    }
+    .hub-game-card {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 28px 24px;
+    }
+    .hub-game-card.kroegquiz {
+      border-color: rgba(229, 169, 59, 0.4);
+      background: linear-gradient(155deg, rgba(229, 169, 59, 0.1), rgba(27, 23, 20, 0.96));
+    }
+    .hub-game-card.skinnama {
+      border-color: rgba(183, 28, 28, 0.55);
+      background: linear-gradient(155deg, rgba(183, 28, 28, 0.18), rgba(27, 23, 20, 0.96));
+    }
+    .hub-game-icon {
+      font-size: 2.6rem;
+      margin-bottom: 8px;
+    }
+    .btn-skinnama {
+      background: linear-gradient(135deg, #b71c1c, #7f0000);
+      color: #fff;
+      border: 1px solid rgba(229, 169, 59, 0.45);
+    }
+    .btn-skinnama:hover {
+      filter: brightness(1.12);
+    }
+  </style>
 </head>
 <body>
   <div class="container">
     <div class="hero">
-      <div class="hero-emblem">🍻</div>
-      <div class="badge">Live aan de Bar • Met Joker-inzet</div>
-      <h1>KroegQuiz</h1>
-      <p>De gezelligste pubquiz op het grote krijtbord. Stel je eigen rondes samen, kies je team-embleem en zet op het juiste moment je Joker in voor dubbele punten.</p>
+      <div class="hero-emblem">🎲</div>
+      <div class="badge">Live Multi-Device Spelavond</div>
+      <h1>Spellendoos</h1>
+      <p>Kies hieronder welk spel je wilt hosten op het grote scherm, of schuif direct aan met een 6-cijferige tafelcode op je telefoon.</p>
     </div>
 
+    <!-- Universeel aanschuiven als speler -->
+    <div class="card hub-join-card">
+      <div style="flex:1; min-width:240px;">
+        <h2 style="font-size:1.35rem; margin-bottom:4px;">📱 Schuif aan als Speler</h2>
+        <p style="color:var(--text-muted); font-size:0.94rem;">
+          Vul de tafelcode van het grote scherm in — je telefoon opent automatisch het juiste spel.
+        </p>
+      </div>
+      <form id="quickJoinForm" style="display:flex; gap:10px; flex-wrap:wrap; flex:1; min-width:260px; justify-content:flex-end;">
+        <input
+          id="pinInput"
+          class="input mono"
+          type="text"
+          inputmode="numeric"
+          maxlength="6"
+          placeholder="Tafelcode"
+          style="flex:1; min-width:155px; max-width:220px; font-size:1.2rem; font-weight:800; letter-spacing:0.14em; text-align:center;"
+          required
+        />
+        <button type="submit" class="btn btn-accent btn-lg">Aanschuiven →</button>
+      </form>
+    </div>
+
+    <!-- 2 losse games om te hosten -->
     <div class="role-grid">
-      <div class="card role-card">
+      <div class="card hub-game-card kroegquiz">
         <div>
-          <h2>🎙️ Quizmaster (Host)</h2>
-          <p>Kies een pubquiz uit je SQLite-database, kies Huiskamer- of Kroeg-modus en open direct een tafel met QR-code.</p>
+          <div class="hub-game-icon">🍻</div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <h2 style="margin:0;">KroegQuiz</h2>
+            <span class="badge" style="font-size:0.72rem;">Quiz • 1+ teams</span>
+          </div>
+          <p style="color:var(--text-muted);">
+            De gezelligste pubquiz op het grote krijtbord. Kies zelf categorieën uit je database, speel <strong>Pubquiz</strong>, <strong>Blitzronde</strong> of <strong>Strafpunten</strong> en zet je Joker in voor dubbele punten.
+          </p>
         </div>
-        <a href="/host" class="btn btn-primary btn-lg">Open Quizmaster Desk</a>
+        <a href="/kroegquiz/host" class="btn btn-primary btn-lg">🍻 Open KroegQuiz</a>
       </div>
 
-      <div class="card role-card">
+      <div class="card hub-game-card skinnama">
         <div>
-          <h2>📱 Schuif aan als Team</h2>
-          <p>Heb je een 6-cijferige tafelcode van de quizmaster? Vul hem in, kies jullie kroeg-embleem en speel direct mee.</p>
+          <div class="hub-game-icon">👑</div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <h2 style="margin:0;">SkinnamaDrink</h2>
+            <span class="badge" style="font-size:0.72rem; background:rgba(183,28,28,0.28); border-color:#b71c1c; color:#ff8a80;">Partyspel • 3+ spelers</span>
+          </div>
+          <p style="color:var(--text-muted);">
+            Strategisch koninklijk drank- en groepsspel. Regeer als Skinnamarink, sluit bondjes, daag spelers uit in minigames, ontketen opstanden en lees je oordeel in <strong>De Courant</strong>.
+          </p>
         </div>
-        <form id="quickJoinForm" style="display:flex; gap:10px; flex-wrap:wrap;">
-          <input
-            id="pinInput"
-            class="input mono"
-            type="text"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="Tafelcode"
-            style="flex:1; min-width:150px; font-size:1.15rem; font-weight:800; letter-spacing:0.14em; text-align:center;"
-            required
-          />
-          <button type="submit" class="btn btn-accent btn-lg">Aanschuiven</button>
-        </form>
+        <a href="/skinnamadrink/host" class="btn btn-skinnama btn-lg">👑 Open SkinnamaDrink</a>
       </div>
     </div>
   </div>

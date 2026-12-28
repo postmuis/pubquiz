@@ -100,16 +100,19 @@ socket.on('player:joined', ({ pin, mode, gameMode, playerId, name, avatar, score
   sessionStorage.setItem('pubquiz_name', name);
   sessionStorage.setItem('pubquiz_avatar', avatar || selectedAvatar);
 
+  const isSkinnama = gameMode === 'skinnamadrink';
+  document.title = isSkinnama ? 'SkinnamaDrink — Speler' : 'KroegQuiz — Speler';
   document.getElementById('playerTopbar').classList.remove('hidden');
   document.getElementById('topPlayerName').textContent = `${avatar || '🍺'} ${name}`;
-  document.getElementById('topPlayerScore').textContent = gameMode === 'skinnamadrink' ? '👑 SkinnamaDrink' : `${score} pt`;
-  updateTopJoker(gameMode === 'skinnamadrink' ? false : jokerAvailable);
+  document.getElementById('topPlayerScore').textContent = isSkinnama ? '👑 SkinnamaDrink' : `${score} pt`;
+  updateTopJoker(isSkinnama ? false : jokerAvailable);
 
   document.getElementById('waitAvatar').textContent = avatar || '🍺';
-  document.getElementById('waitQuizTitle').textContent = quizTitle;
+  document.getElementById('waitHeading').textContent = isSkinnama ? 'Je zit in de Koninklijke Taverne!' : 'Jullie zitten aan de bar!';
+  document.getElementById('waitQuizTitle').textContent = isSkinnama ? '👑 SkinnamaDrink' : quizTitle;
   document.getElementById('waitHint').textContent =
-    gameMode === 'skinnamadrink'
-      ? '👑 SkinnamaDrink: wacht tot de host de troon opent (min. 3 spelers)!'
+    isSkinnama
+      ? '👑 Wacht tot de host de troon opent (min. 3 spelers)!'
       : mode === 'pub'
         ? '🍻 Kroeg-modus: de vragen verschijnen straks direct op jouw telefoon!'
         : '🛋️ Huiskamer-modus: kijk op het grote scherm voor de vragen en stem hier met A, B, C of D.';
