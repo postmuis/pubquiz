@@ -259,16 +259,84 @@ document.getElementById('btnDebugLaunchEvent').addEventListener('click', () => {
   debugOverlayEl.classList.add('hidden');
 });
 
+const debugStatusSelect = document.getElementById('debugStatusSelect');
+const debugStatusPlayer1 = document.getElementById('debugStatusPlayer1');
+const debugStatusPlayer2 = document.getElementById('debugStatusPlayer2');
+const btnDebugApplyStatus = document.getElementById('btnDebugApplyStatus');
+
+function syncDebugStatusInputs() {
+  const status = debugStatusSelect.value;
+  const isDuo = status === 'ALLIANCE' || status === 'IN_LOVE';
+  const isMonarchOnly = status === 'HOOGMOED';
+  debugStatusPlayer1.classList.toggle('hidden', isMonarchOnly);
+  debugStatusPlayer2.classList.toggle('hidden', !isDuo);
+  if (isDuo && debugStatusPlayer1.value && debugStatusPlayer2.value === debugStatusPlayer1.value) {
+    const alt = Array.from(debugStatusPlayer2.options).find((o) => o.value !== debugStatusPlayer1.value);
+    if (alt) debugStatusPlayer2.value = alt.value;
+  }
+}
+
+function updateDebugStatusPlayers(players) {
+  if (!Array.isArray(players) || players.length === 0) return;
+  const prev1 = debugStatusPlayer1.value;
+  const prev2 = debugStatusPlayer2.value;
+  const optsHtml = players
+    .map((p) => {
+      const tags = [];
+      if (p.isMonarch) tags.push('👑');
+      if (p.isJudas) tags.push('🗡️');
+      if (p.isLoser) tags.push('🎯');
+      if (p.isInLove) tags.push('💘');
+      if (p.isBarferdie) tags.push('🤮');
+      const suffix = tags.length ? ` (${tags.join(' ')})` : '';
+      return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.avatar)} ${escapeHtml(p.name)}${suffix}</option>`;
+    })
+    .join('');
+  debugStatusPlayer1.innerHTML = optsHtml;
+  debugStatusPlayer2.innerHTML = optsHtml;
+
+  if (prev1 && players.some((p) => p.id === prev1)) {
+    debugStatusPlayer1.value = prev1;
+  }
+  if (prev2 && players.some((p) => p.id === prev2) && prev2 !== debugStatusPlayer1.value) {
+    debugStatusPlayer2.value = prev2;
+  } else {
+    const alt = players.find((p) => p.id !== debugStatusPlayer1.value);
+    if (alt) debugStatusPlayer2.value = alt.id;
+  }
+  syncDebugStatusInputs();
+}
+
+debugStatusSelect.addEventListener('change', syncDebugStatusInputs);
+debugStatusPlayer1.addEventListener('change', syncDebugStatusInputs);
+btnDebugApplyStatus.addEventListener('click', () => {
+  socket.emit('host:debug_skinnama', {
+    type: 'TOGGLE_PLAYER_STATUS',
+    status: debugStatusSelect.value,
+    playerId: debugStatusPlayer1.value || null,
+    partnerId: debugStatusPlayer2.value || null
+  });
+});
+
+document.getElementById('btnDebugLaunchIncident').addEventListener('click', () => {
+  const inc = document.getElementById('debugIncidentSelect').value;
+  if (inc === 'INC_PAYBACK') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'PAYBACK' });
+  else if (inc === 'INC_BETRAYAL') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'BETRAYAL' });
+  else if (inc === 'REBELLION') socket.emit('host:debug_skinnama', { type: 'TRIGGER_REBELLION' });
+  else if (inc === 'TAX') socket.emit('host:debug_skinnama', { type: 'TRIGGER_TAX' });
+  else if (inc === 'STORY_BARFERDIE') socket.emit('host:debug_skinnama', { type: 'TRIGGER_BARFERDIE' });
+  else if (inc === 'STORY_IN_LOVE') socket.emit('host:debug_skinnama', { type: 'TRIGGER_IN_LOVE' });
+  debugOverlayEl.classList.add('hidden');
+});
+
 document.querySelectorAll('[data-debug-act]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const act = btn.dataset.debugAct;
-    if (act === 'INC_PAYBACK') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'PAYBACK' });
-    else if (act === 'INC_BETRAYAL') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'BETRAYAL' });
-    else if (act === 'REBELLION') socket.emit('host:debug_skinnama', { type: 'TRIGGER_REBELLION' });
-    else if (act === 'COURANT') socket.emit('host:debug_skinnama', { type: 'TRIGGER_COURANT' });
-    else if (act === 'TAX') socket.emit('host:debug_skinnama', { type: 'TRIGGER_TAX' });
+    if (act === 'COURANT') socket.emit('host:debug_skinnama', { type: 'TRIGGER_COURANT' });
     else socket.emit('host:debug_skinnama', { type: act });
-    if (act === 'GOTO_CHOICE') debugOverlayEl.classList.add('hidden');
+    if (['GOTO_CHOICE', 'COURANT', 'GOTO_GAME_OVER'].includes(act)) {
+      debugOverlayEl.classList.add('hidden');
+    }
   });
 });
 
@@ -388,7 +456,12 @@ document.getElementById('btnCopyPin').addEventListener('click', async () => {
 
 socket.on('skinnama:state', (state) => {
   showView('skinnama');
+  updateDebugStatusPlayers(state.players);
   window.renderSkinnama(views.skinnama, state, (action) => {
+    if (action && action.type === 'REMATCH') {
+      socket.emit('host:start_quiz');
+      return;
+    }
     socket.emit('skinnama:action', action);
   });
   if (activeDebugPreview && !debugPhoneOverlay.classList.contains('hidden')) {

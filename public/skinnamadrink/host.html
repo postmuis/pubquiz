@@ -169,18 +169,41 @@
         </div>
 
         <div class="sk-debug-row">
-          <button type="button" class="btn btn-primary btn-sm" data-debug-act="GOTO_CHOICE">🃏 Keuzescherm</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="INC_PAYBACK">⚡ Incident: Payback</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="INC_BETRAYAL">💔 Incident: Verraad</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="REBELLION">🔥 Kansopstand</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="COURANT">🗞️ De Courant</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TAX">🍺 Belasting</button>
+          <select id="debugIncidentSelect" class="select" style="flex:1; min-width:220px;">
+            <optgroup label="⚡ Mid-ronde Incidenten">
+              <option value="INC_PAYBACK">⚡ Openstaande Rekening (Payback)</option>
+              <option value="INC_BETRAYAL">💔 Vertrouwensbreuk (De Verleiding)</option>
+              <option value="REBELLION">🔥 Kansopstand</option>
+            </optgroup>
+            <optgroup label="🍺 Interval-incidenten">
+              <option value="TAX">🍺 Kleine Speler Belasting</option>
+            </optgroup>
+            <optgroup label="📖 Verhaal-incidenten">
+              <option value="STORY_BARFERDIE">🤮 Barferdie</option>
+              <option value="STORY_IN_LOVE">💘 Verliefd</option>
+            </optgroup>
+          </select>
+          <button id="btnDebugLaunchIncident" type="button" class="btn btn-primary btn-sm">▶ Start Incident</button>
         </div>
 
         <div class="sk-debug-row">
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_HOOGMOED">🔥 Toggle HOOGMOED</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_LOSER">🎯 Toggle Loser</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="TOGGLE_ALLIANCE">🤝 Toggle Alliantie</button>
+          <select id="debugStatusSelect" class="select" style="flex:1; min-width:165px;">
+            <option value="JUDAS">🗡️ Judas</option>
+            <option value="LOSER">🎯 Loser (2×)</option>
+            <option value="BARFERDIE">🤮 Barferdie</option>
+            <option value="ALLIANCE">🤝 Alliantie (duo)</option>
+            <option value="IN_LOVE">💘 Verliefd (duo)</option>
+            <option value="HOOGMOED">🔥 HOOGMOED (Monarch)</option>
+          </select>
+          <select id="debugStatusPlayer1" class="select" style="flex:1; min-width:140px;"></select>
+          <select id="debugStatusPlayer2" class="select hidden" style="flex:1; min-width:140px;"></select>
+          <button id="btnDebugApplyStatus" type="button" class="btn btn-secondary btn-sm">⚡ Toggle Status</button>
+        </div>
+
+        <div class="sk-debug-row">
+          <button type="button" class="btn btn-primary btn-sm" data-debug-act="GOTO_CHOICE">🃏 Keuzescherm</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="COURANT">🗞️ De Courant</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-debug-act="GOTO_GAME_OVER">🏆 Eindscherm</button>
           <button type="button" class="btn btn-accent btn-sm" data-debug-act="BOTS_ACT">🤖 Laat bots spelen / doorklikken</button>
         </div>
       </div>

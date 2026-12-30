@@ -2136,6 +2136,13 @@ body.tv-mode .timer-coaster {
   border-color: rgba(239, 83, 80, 0.78);
 }
 
+.sk-transition-splash.amber {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(229, 169, 59, 0.36), transparent 65%),
+    linear-gradient(155deg, #4a2a0b, #201308 70%, #140d07);
+  border-color: rgba(229, 169, 59, 0.78);
+}
+
 .sk-tv .sk-transition-splash {
   min-height: clamp(340px, 56vh, 520px);
   padding: clamp(34px, 5vh, 60px) 48px;
@@ -2185,4 +2192,456 @@ body.tv-mode .timer-coaster {
 @keyframes skScreenEnterUp {
   from { opacity: 0; transform: translateY(22px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* =========================================
+   REBRANDED INCIDENT, REBELLION & SMALL PLAYER TAX
+   ========================================= */
+.sk-hero-kicker {
+  margin-bottom: 8px;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  padding: 4px 12px;
+  background: rgba(20, 13, 6, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.sk-rebrand-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(18px, 2.8vh, 28px);
+}
+
+.sk-rebel-meter-box {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.sk-rebel-meter-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.25rem, 2.4vh, 1.75rem);
+  font-weight: 800;
+  color: #fff;
+}
+
+.sk-rebel-live-track {
+  width: 100%;
+  height: clamp(26px, 3.6vh, 36px);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(239, 83, 80, 0.42);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.sk-rebel-live-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--sk-aggression), #ef5350, var(--sk-gold));
+  box-shadow: 0 0 18px rgba(239, 83, 80, 0.55);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sk-courant-stamp.blue {
+  background: linear-gradient(155deg, rgba(13, 71, 161, 0.52), rgba(7, 29, 74, 0.72));
+  border-color: #82b1ff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 32px rgba(41, 121, 255, 0.32);
+}
+
+.sk-tax-compare {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 18px;
+}
+
+@media (max-width: 680px) {
+  .sk-tax-compare {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sk-tax-spotlight {
+  border-color: rgba(229, 169, 59, 0.75) !important;
+  box-shadow: 0 0 30px rgba(183, 28, 28, 0.45), 0 0 12px rgba(229, 169, 59, 0.25);
+}
+
+.sk-tax-avatar {
+  font-size: clamp(2.4rem, 5vh, 3.6rem);
+  line-height: 1.1;
+  margin: 4px 0;
+}
+
+.sk-tv .sk-rebrand-card {
+  padding: clamp(22px, 3vh, 34px) 38px;
+}
+
+.sk-tv .sk-tax-compare .sk-dossier-tile {
+  padding: clamp(20px, 3vh, 32px) 26px;
+}
+
+/* Incident Choice Reveal (picked spotlight + dimmed alternative) */
+.sk-draft-card.sk-incident-picked {
+  border-color: var(--sk-gold) !important;
+  box-shadow: 0 0 36px rgba(229, 169, 59, 0.58), 0 18px 42px rgba(0, 0, 0, 0.62);
+  transform: scale(1.03);
+  z-index: 3;
+  animation: skIncidentPop 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes skIncidentPop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+  100% { transform: scale(1.03); }
+}
+
+.sk-draft-card.sk-incident-dimmed {
+  opacity: 0.28;
+  transform: scale(0.95);
+  filter: grayscale(0.45);
+  transition: opacity 0.4s ease, transform 0.4s ease, filter 0.4s ease;
+}
+
+/* =========================================
+   STORY INCIDENT: BARFERDIE (Slime-Green Theme + Roulette)
+   ========================================= */
+.sk-pill-slime {
+  background: rgba(85, 139, 47, 0.34);
+  color: #c5e1a5;
+  border: 1px solid rgba(139, 195, 74, 0.72);
+}
+
+.sk-hero-BARFERDIE {
+  background: linear-gradient(135deg, #33691e, #1b3810 68%, #101f0b);
+  border: 2px solid rgba(139, 195, 74, 0.55);
+}
+
+.sk-transition-splash.slime {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(139, 195, 74, 0.34), transparent 65%),
+    linear-gradient(155deg, #2b4d16, #13220a 70%, #0d1608);
+  border-color: rgba(156, 204, 101, 0.78);
+}
+
+.sk-dossier-tile.slime {
+  background: linear-gradient(155deg, rgba(85, 139, 47, 0.28), rgba(18, 30, 11, 0.76));
+  border-color: rgba(139, 195, 74, 0.58);
+}
+
+.sk-inline-callout.sk-callout-SLIME {
+  background: linear-gradient(90deg, rgba(51, 105, 30, 0.52), rgba(139, 195, 74, 0.22));
+  border-color: #9ccc65;
+}
+
+.sk-roulette-box {
+  min-width: min(460px, 88vw);
+  padding: 20px 36px;
+  border-radius: 18px;
+  border: 3px solid rgba(156, 204, 101, 0.7);
+  background: rgba(14, 24, 9, 0.82);
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.75rem, 3.6vw, 2.8rem);
+  font-weight: 900;
+  color: #f1f8e9;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 28px rgba(139, 195, 74, 0.28);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sk-roulette-box.locked {
+  border-color: var(--sk-gold);
+  background: linear-gradient(155deg, rgba(85, 139, 47, 0.55), rgba(183, 28, 28, 0.42));
+  box-shadow: 0 0 42px rgba(156, 204, 101, 0.65), 0 0 20px rgba(229, 169, 59, 0.45);
+  animation: skIncidentPop 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* =========================================
+   STORY INCIDENT 2: IN LOVE (Rose/Crimson Theme + Love-Share Banner)
+   ========================================= */
+.sk-pill-love {
+  background: rgba(216, 27, 96, 0.34);
+  color: #f8bbd0;
+  border: 1px solid rgba(240, 98, 146, 0.78);
+}
+
+.sk-hero-IN_LOVE {
+  background: linear-gradient(135deg, #880e4f, #4a0d2c 68%, #260718);
+  border: 2px solid rgba(240, 98, 146, 0.58);
+}
+
+.sk-transition-splash.love {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(240, 98, 146, 0.38), transparent 65%),
+    linear-gradient(155deg, #6a0f3b, #2b0719 70%, #16040d);
+  border-color: rgba(244, 143, 177, 0.8);
+}
+
+.sk-dossier-tile.love {
+  background: linear-gradient(155deg, rgba(173, 20, 87, 0.3), rgba(38, 7, 24, 0.78));
+  border-color: rgba(240, 98, 146, 0.62);
+}
+
+.sk-inline-callout.sk-callout-LOVE {
+  background: linear-gradient(90deg, rgba(136, 14, 79, 0.56), rgba(240, 98, 146, 0.24));
+  border-color: #f48fb1;
+}
+
+.sk-love-share-banner {
+  margin-top: 10px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(173, 20, 87, 0.52), rgba(240, 98, 146, 0.24));
+  border: 1.5px solid #f48fb1;
+  color: #fce4ec;
+  font-weight: 700;
+  font-size: clamp(0.92rem, 1.8vh, 1.15rem);
+  text-align: center;
+  box-shadow: 0 0 22px rgba(240, 98, 146, 0.28);
+  animation: skIncidentPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* =========================================
+   STATUS: JUDAS (Paria & Opruier Theme)
+   ========================================= */
+.sk-pill-judas {
+  background: rgba(123, 31, 162, 0.34);
+  color: #f3e5f5;
+  border: 1px solid rgba(206, 147, 216, 0.78);
+}
+
+.sk-judas-bonus-banner {
+  margin-top: 10px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(88, 28, 135, 0.56), rgba(183, 28, 28, 0.28));
+  border: 1.5px solid #ce93d8;
+  color: #f3e5f5;
+  font-weight: 700;
+  font-size: clamp(0.92rem, 1.8vh, 1.15rem);
+  text-align: center;
+  box-shadow: 0 0 22px rgba(171, 71, 188, 0.3);
+  animation: skIncidentPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* =========================================
+   LIVINGROOM PHONE MINI STATUS STRIP
+   ========================================= */
+.sk-phone-status-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sk-phone-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(24, 19, 15, 0.86);
+  border: 1px solid rgba(229, 169, 59, 0.28);
+  font-size: 0.82rem;
+}
+
+.sk-phone-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* =========================================
+   GAME OVER: KONINKLIJK EINDGALA & AVOND-AWARDS
+   ========================================= */
+.sk-hero-GAME_OVER {
+  background: linear-gradient(135deg, #5d4012, #2b1d0a 68%, #160e05);
+  border: 2px solid rgba(229, 169, 59, 0.72);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52), 0 0 28px rgba(229, 169, 59, 0.18);
+}
+
+.sk-gameover-card {
+  padding: clamp(16px, 2.2vh, 26px) 28px !important;
+  gap: clamp(12px, 1.8vh, 20px) !important;
+  justify-content: space-between;
+}
+
+.sk-gameover-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 20px;
+  align-items: stretch;
+}
+
+@media (max-width: 900px) {
+  .sk-gameover-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sk-gameover-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-gameover-col-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--sk-gold);
+  text-align: left;
+}
+
+.sk-awards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+}
+
+@media (max-width: 560px) {
+  .sk-awards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sk-award-tile {
+  border-radius: 14px;
+  padding: clamp(12px, 1.8vh, 18px) 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px;
+  animation: skAwardPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sk-award-tile:nth-child(2) { animation-delay: 0.06s; }
+.sk-award-tile:nth-child(3) { animation-delay: 0.12s; }
+.sk-award-tile:nth-child(4) { animation-delay: 0.18s; }
+
+@keyframes skAwardPop {
+  0% { opacity: 0; transform: translateY(10px) scale(0.95); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.sk-award-tile.gold {
+  background: linear-gradient(155deg, rgba(229, 169, 59, 0.24), rgba(32, 22, 10, 0.8));
+  border-color: rgba(229, 169, 59, 0.65);
+}
+
+.sk-award-tile.red {
+  background: linear-gradient(155deg, rgba(183, 28, 28, 0.28), rgba(28, 12, 12, 0.8));
+  border-color: rgba(239, 83, 80, 0.58);
+}
+
+.sk-award-tile.blue {
+  background: linear-gradient(155deg, rgba(13, 71, 161, 0.28), rgba(10, 18, 34, 0.8));
+  border-color: rgba(100, 181, 246, 0.56);
+}
+
+.sk-award-tile.love {
+  background: linear-gradient(155deg, rgba(173, 20, 87, 0.32), rgba(38, 7, 24, 0.82));
+  border-color: rgba(240, 98, 146, 0.68);
+}
+
+.sk-award-tile.judas {
+  background: linear-gradient(155deg, rgba(106, 27, 154, 0.32), rgba(24, 10, 34, 0.82));
+  border-color: rgba(206, 147, 216, 0.68);
+}
+
+.sk-award-tile.slime {
+  background: linear-gradient(155deg, rgba(85, 139, 47, 0.3), rgba(18, 30, 11, 0.82));
+  border-color: rgba(156, 204, 101, 0.66);
+}
+
+.sk-award-kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sk-gold);
+}
+
+.sk-award-avatar {
+  font-size: clamp(1.7rem, 3.2vh, 2.3rem);
+  line-height: 1.1;
+}
+
+.sk-award-winner {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.02rem, 2vh, 1.32rem);
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.15;
+}
+
+.sk-award-sub {
+  font-size: clamp(0.76rem, 1.35vh, 0.88rem);
+  color: #eadcc8;
+  opacity: 0.9;
+  line-height: 1.25;
+}
+
+.sk-gameover-board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  justify-content: center;
+}
+
+.sk-gameover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: clamp(6px, 0.9vh, 10px) 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: clamp(0.84rem, 1.5vh, 0.98rem);
+}
+
+.sk-gameover-row.top-1 {
+  background: linear-gradient(90deg, rgba(229, 169, 59, 0.24), rgba(229, 169, 59, 0.06));
+  border-color: rgba(229, 169, 59, 0.65);
+  box-shadow: 0 0 18px rgba(229, 169, 59, 0.16);
+}
+
+.sk-gameover-row-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sk-gameover-medal {
+  width: 26px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.98rem;
+  color: var(--sk-gold);
+  flex-shrink: 0;
+}
+
+.sk-gameover-sips {
+  font-size: clamp(0.78rem, 1.35vh, 0.9rem);
+  white-space: nowrap;
+  color: #e8dcc8;
 }

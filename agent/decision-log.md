@@ -163,3 +163,57 @@ Chronologisch overzicht van alle belangrijke product-, UX- en technische besliss
 - **Context:** Na de vloeiende overgang *van* het keuzescherm *naar* het event voelde het afsluiten van een event nog als een harde, koude knip.
 - **Beslissing:** Vier korte, automatische overgangen toegevoegd zonder extra klikken: (1) kaart-deal entree op `event_choice` (`.sk-draft-deal-left` / `.sk-draft-deal-right` gecombineerd met de gouden gloeirand), (2) `MINIGAME_INTRO` splash (`420ms` + `880ms`) vóór Event 2, (3) `PLOT_ALERT` alarm-splash met schud-animatie (`360ms` + `880ms`) bij Incidenten en Kansopstand (ook via het Test-paneel), en (4) vloeiende `skCourantMastheadIn` opkomst op De Courant.
 - **Gevolgen:** Consistent bioscoop-ritme over de volledige regeercyclus en directe haakjes voor toekomstige geluidseffecten.
+
+## D027 — Rebrand van Incidenten (Payback & Verraad), Kansopstand & Kleine Speler Belasting
+- **Datum:** 2026-12-28
+- **Context:** De tussenschermen `incident`, `rebellion` en `small_player_tax` gebruikten nog het oude platte banner- en wachttekst-ontwerp zonder 16:9 podium-opvulling.
+- **Beslissing:** Alle vier omgebouwd naar `.sk-stage-active` met bestaande stripboek-banners (`event_payback.jpg`, `event_blood_deal.jpg`, `event_elimination.jpg`, `event_distribute.jpg`), 2 contrasterende keuzekaarten met gouden gloeirand voor Incidenten, live revolutiekans-meter + spelersrooster voor Kansopstand (en zegelstempel-uitslag), en een 2-koloms VS-vergelijking + inhaalslokken-callout voor Kleine Speler Belasting, inclusief pulserende wacht-pills.
+- **Gevolgen:** Alle schermen in SkinnamaDrink delen nu één coherente koninklijke stripboek-stijl binnen 16:9 `100vh`.
+
+## D028 — Incidenten-systeem in Mid-ronde (max 1/bewind) & Interval-incidenten
+- **Datum:** 2026-12-28
+- **Context:** Incidenten (*Payback*, *Verraad*), *Kansopstand* en *Kleine Speler Belasting* waren drie losse reactieve systemen met verschillende overgangen en zonder gezamenlijk tempo-limiet.
+- **Beslissing:** Alle reactieve gebeurtenissen gegroepeerd in **Mid-ronde Incidenten** (`advanceAfterSummary`, max 1× per bewind met strikte prioriteit: *Kansopstand* $\rightarrow$ *Vertrouwensbreuk* $\rightarrow$ *Openstaande Rekening*) en **Interval-incidenten** (tussen bewinden, startend met een goud-amber `PLOT_ALERT` met `alertType: 'INTERVAL'`). Test-paneel en documentatie (`docs/skinnamadrink.md`) hierop uitgelijnd.
+- **Gevolgen:** Strakker tempo per bewind (Kernwaarde 4) en een helder uitbreidbare kapstok voor toekomstige mid-ronde en interval-incidenten.
+
+## D029 — Vertrouwensbreuk omgebouwd naar "De Verleiding" (gedrags-trigger na Event 2 of 3)
+- **Datum:** 2026-12-28
+- **Context:** De oude `lastHitPlayerId`-trigger voor *Vertrouwensbreuk* werkte onlogisch omdat directe aanvallen een bondgenoot-slot hebben en een net gesloten alliantie zichzelf kon triggeren.
+- **Beslissing:** *Vertrouwensbreuk* triggert nu op basis van `formedAtMonarchIndex` (alleen bestaande alliantie uit een eerdere ronde) + agressief speelgedrag (`HOOGMOED` actief, `≥1× Aanval` met `≥3` uitgedeelde slokken, of specifiek *Slokken Uitdelen* gekozen), na Event 2 (50% kans) of Event 3 (100% als er nog geen mid-ronde incident was).
+- **Gevolgen:** Realistische en strategische verleiding in lijn met Kernwaarden 1 & 2 (gedrag vóór puur geluk); een toekomstige Judas-status kan hier later op voortbouwen.
+
+## D030 — Complete stripboek-illustratieset (Troonzaal + alle 16 Events)
+- **Datum:** 2026-12-28
+- **Context:** De laatste 5 event-banners en de troonzaal-achtergrond wachtten nog op het resetten van de image-generator quota.
+- **Beslissing:** `throne_bg.jpg`, `event_alliance.jpg`, `event_all_or_nothing.jpg`, `event_time_bomb.jpg`, `event_fuck_the_dealer.jpg` en `event_dilemma.jpg` gegenereerd in dezelfde stripboek/cartoon-stijl en gekoppeld aan `EVENT_ART` in `public/js/skinnamaUI.js`.
+- **Gevolgen:** Alle 16 events én de troonzaal hebben nu een consistente eigen stripboek-illustratie op keuzekaarten en event-banners.
+
+## D031 — Eerste Verhaal-incident: 🤮 Barferdie (10 extra Loser-slokken + directe overdracht)
+- **Datum:** 2026-12-28
+- **Context:** Behoefte aan zeldzame, humoristische verhaal-incidenten die inspelen op langlopend spelverloop en blijvende statussen creëren.
+- **Beslissing:** Nieuw `story_incident`-systeem (`triggeredStoryIncidents`, `barferdiePlayerId`, `STORY_CONTINUE`) met **🤮 Barferdie**: triggert eenmalig zodra de Loser $\ge 10$ **extra Loser-slokken** heeft gekregen (`recordDrinks` telt nu strikt `Math.floor(effective / 2)` wanneer `receiverId === currentLoserId`). Na een gifgroene intro van 2,4s (`BARFERDIE_INTRO`, zonder "VERHAAL-INCIDENT!"-pill en zonder roulette) volgt direct het uitlegscherm waarin een willekeurige andere speler de Loser-status overneemt; de oude Loser krijgt de zichtbare status-badge `🤮 Barferdie` in statusbalk, spelersgrid en eindstand. Testbaar via `TRIGGER_BARFERDIE` in het Test-paneel.
+- **Gevolgen:** Sterke humoristische piek in langere potjes en een schone kapstok voor toekomstige verhaal-incidenten en Judas/Barferdie-effecten.
+
+## D032 — Tweede Verhaal-incident: 💘 Verliefd (Alliantie+ & gedeelde slokken)
+- **Datum:** 2026-12-28
+- **Context:** Na de introductie van *Barferdie* wilde de gebruiker een tweede verhaal-incident waarbij een loyale alliantie een hilarische en tactische wending krijgt: het koppel wordt *Verliefd* en deelt alle normale slokken.
+- **Beslissing:** De enige actieve alliantie wordt via `isInLove: true` geüpgraded naar **Alliantie+** (`💘 Verliefd`), zodat er automatisch max. 1 koppel/sessie bestaat, geen nieuwe allianties mogelijk zijn en *De Verleiding* geblokkeerd wordt. Alle 5 overeengekomen verhalende triggers ingebouwd: *Blijf Loyaal* bij *De Verleiding* (50%), *Kansopstand* samen overleven (50%), dezelfde keuze bij *Het Dilemma* (35%), *Het Eeuwige Bewind* overleven met bondgenoot (40%), en 2+ regeerperiodes samen (35% vangnet). `recordDrinks` deelt strafslokken automatisch naar de partner (`LOVE_SHARE`), waarbij `Loser 2×` uitsluitend geldt voor degene die de Loser-status draagt, en eigen inzetten (`ALL_OR_NOTHING_STAKE`, `REBELLION_STAKE`) of gelijktijdige straffen (`RPS_TIE`, `DILEMMA_MINORITY`) worden uitgesloten. Een centrale roze `💘 Liefdesband`-balk (`lastLoveShare`) verschijnt onder elke relevante uitslag (inclusief Belasting-preview). Eigen stripboek-banner (`event_in_love.jpg`) en debug-optie `STORY_IN_LOVE` toegevoegd in de incident-dropdown.
+- **Gevolgen:** Een sterke risico-en-dynamiek-laag op allianties (een geliefd duo wordt een dubbel doelwit) zonder extra schermen of administratie.
+
+## D033 — Status `🗡️ Judas` (Optie A: Politieke Paria & Meedogenloze Stoker)
+- **Datum:** 2026-12-28
+- **Context:** Verraad bij *De Verleiding* gaf nog geen tastbaar vervolgeffect; de gebruiker wilde een gebalanceerde schurken-speelstijl waarin *Paria*-nadelen gecombineerd worden met duidelijke *Stoker*-voordelen.
+- **Beslissing:** `judasPlayerIds` (blijvend per sessie) toegekend bij `BETRAYAL` (`choice: 'BETRAY'`). **Nadelen:** uitgesloten van allianties (draft & target), geen stemrecht bij *Het Eeuwige Bewind* (incl. verlies van automatische voor-stem) en *Kansopstand* al bij **6** basisslokken i.p.v. 8. **Voordelen:** **+1 extra schurkenslok** op aanvals-/duel-/vergeldingsacties (`JUDAS_BONUS_ACTION_TYPES`, zichtbaar via centrale `lastJudasBonus`-balk en meegenomen in `LOVE_SHARE` zonder Loser-telling te vervuilen) en **Opruier** bij *Kansopstand* (1 inzet-slok i.p.v. 2, `rebelPower` telt 2×). Toegevoegd als badge in statusbalk/grid/eindstand en als `TOGGLE_JUDAS` knop in het Test-paneel.
+- **Gevolgen:** Maakt de keuze *"Blijf Loyaal (kans op 💘 Verliefd)"* vs *"Verraad (word 🗡️ Judas)"* een echte strategische speelstijlkeuze in lijn met Kernwaarden 1 & 2.
+
+## D034 — Telefoon mini-statusbalk, Barferdie Loser-immuniteit & Eindscherm debug-knop
+- **Datum:** 2026-12-28
+- **Context:** In Huiskamer-modus misten spelers op hun telefoon zicht op hun eigen statussen/liefdesband, was *Barferdie* nog de enige status zonder eigen speleffect, en ontbrak een directe knop naar het eindscherm in het Test-paneel.
+- **Beslissing:** (1) Compacte `renderPhoneStatusStrip(state)` bovenaan de livingroom-telefoonweergave toegevoegd (eigen status-badges + persoonlijke `💘 Liefdesband` drinkmelding). (2) *Barferdie* is nu immuun om opnieuw als *De Loser* gekozen te worden (engine-validatie, bot-filter en `barferdieLock` met `🤮 Immuun`-badge in `renderPlayerGrid`). (3) `GOTO_GAME_OVER` debug-actie en knop **🏆 Eindscherm** toegevoegd in het Test-paneel.
+- **Gevolgen:** Alle 6 statussen hebben nu een eigen speleffect, spelers zien direct hun actieve rollen op hun telefoon en het eindscherm is met 1 klik te testen.
+
+## D035 — Rebrand Eindscherm naar Koninklijk Eindgala + 4 Avond-awards & Rematch
+- **Datum:** 2026-12-28
+- **Context:** `game_over` was het laatste scherm met de oude, platte layout en miste een directe herstartknop voor dezelfde tafel.
+- **Beslissing:** `computeGameOverSummary(scoreboard)` in `SkinnamaEngine` berekent `totalSipsDrunk`, `roundsPlayed` en 4 dynamische **Avond-awards** (*De Spons*, *Meest Meedogenloze Koning* + 2 status-/verhaal-awards op prioriteit met fallbacks). `game_over` omgebouwd naar een 2-koloms 16:9 `.sk-stage-active` stripboek-finale met medaille-ranglijst, persoonlijke eindstand + awards op spelers-telefoons en een **🔄 Nog een potje met deze tafel**-knop (`REMATCH` → `host:start_quiz` met veilige `cleanup()` in `GameManager`).
+- **Gevolgen:** Elk scherm in SkinnamaDrink deelt nu dezelfde koninklijke 16:9 stijl en groepen kunnen zonder opnieuw QR-scannen direct door naar het volgende potje.

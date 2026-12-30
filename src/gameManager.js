@@ -479,6 +479,9 @@ class GameManager {
     }
 
     room.state = 'skinnama';
+    if (room.skinnama) {
+      room.skinnama.cleanup();
+    }
     room.skinnama = new SkinnamaEngine({
       players: connectedPlayers,
       screenMode: room.mode,

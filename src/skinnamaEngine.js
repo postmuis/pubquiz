@@ -1,6 +1,19 @@
 const quizStore = require('./quizStore');
 
 const SUITS = ['clubs', 'diamonds', 'hearts', 'spades'];
+const NO_LOVE_SHARE_TYPES = new Set(['LOVE_SHARE', 'ALL_OR_NOTHING_STAKE', 'REBELLION_STAKE', 'DEBUG_DEBT']);
+const JUDAS_BONUS_ACTION_TYPES = new Set([
+  'DISTRIBUTE',
+  'MOST_LIKELY',
+  'PAYBACK',
+  'INCIDENT_PAYBACK',
+  'ELIMINATION_WIN',
+  'ELIMINATION_FAIL',
+  'ROCK_PAPER_DRINK',
+  'BLOOD_DEAL_REVENGE',
+  'FTD_DEALER_LOSE',
+  'FTD_CHALLENGER_LOSE'
+]);
 const RANKS = [
   { value: 2, label: '2', file: '_2' },
   { value: 3, label: '3', file: '_3' },
@@ -39,6 +52,21 @@ function drawRandomCard(forcedColor = null) {
     : SUITS;
   const suit = suits[Math.floor(Math.random() * suits.length)];
   return createCard(rank, suit);
+}
+
+function buildShuffledDeck(excludeCard = null) {
+  const deck = [];
+  for (const suit of SUITS) {
+    for (const rank of RANKS) {
+      if (excludeCard && excludeCard.value === rank.value && excludeCard.suit === suit) continue;
+      deck.push(createCard(rank, suit));
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
 }
 
 const EVENT_CATALOG = {
@@ -169,7 +197,7 @@ const EVENT_CATALOG = {
     title: 'Hoger / Lager Trein',
     badge: 'Minigame',
     icon: '🚂',
-    summary: 'Raad om de beurt Hoger of Lager. Gelijk = +2 in de pot. Fout = pot opdrinken!'
+    summary: 'Raad om de beurt Hoger of Lager. Goed = +1 in de pot. Gelijk of fout = pot opdrinken!'
   },
   DILEMMA: {
     key: 'DILEMMA',
@@ -219,8 +247,15 @@ class SkinnamaEngine {
     // Session state
     this.drinkHistory = [];
     this.settledDebtIndex = new Map(); // "giverId->receiverId" => index
-    this.alliances = []; // [{ initiatorId, receiverId }]
+    this.alliances = []; // [{ initiatorId, receiverId, formedAtMonarchIndex, isInLove, reignsSurvived }]
     this.currentLoserId = null;
+    this.barferdiePlayerId = null;
+    this.judasPlayerIds = new Set();
+    this.triggeredStoryIncidents = new Set();
+    this.storyIncident = null;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
+    this.pendingLoveTrigger = null;
     this.activeMonarchId = null;
     this.isMonarchDoubleDamageActive = false;
 
@@ -249,6 +284,7 @@ class SkinnamaEngine {
     this.lastSummary = null;
     this.currentIncident = null;
     this.rebellionState = null;
+    this.storyIncident = null;
     this.recapData = null;
     this.taxData = null;
     this.bombTimer = null;
@@ -366,6 +402,41 @@ class SkinnamaEngine {
     return a.initiatorId === playerId ? a.receiverId : a.initiatorId;
   }
 
+  getLoveCouple() {
+    return this.alliances.find((a) => a.isInLove) || null;
+  }
+
+  getLoverIdOf(playerId) {
+    if (!playerId) return null;
+    const couple = this.getLoveCouple();
+    if (!couple) return null;
+    if (couple.initiatorId === playerId) return couple.receiverId;
+    if (couple.receiverId === playerId) return couple.initiatorId;
+    return null;
+  }
+
+  isPlayerInLove(playerId) {
+    return Boolean(this.getLoverIdOf(playerId));
+  }
+
+  getActiveNonLoveAlliance() {
+    return this.alliances.find((a) => !a.isInLove) || null;
+  }
+
+  isJudas(playerId) {
+    return Boolean(playerId && this.judasPlayerIds.has(playerId));
+  }
+
+  getJudasNames() {
+    return Array.from(this.judasPlayerIds)
+      .map((id) => this.getPlayer(id)?.name)
+      .filter(Boolean);
+  }
+
+  getRebelPower(rebelIds) {
+    return (rebelIds || []).reduce((sum, id) => sum + (this.isJudas(id) ? 2 : 1), 0);
+  }
+
   isLoserMultiplierApplied(targetId, giverId = this.activeMonarchId) {
     if (!targetId || !this.currentLoserId) return false;
     return targetId === this.currentLoserId || (giverId && giverId === this.currentLoserId);
@@ -384,16 +455,26 @@ class SkinnamaEngine {
     return effective;
   }
 
-  recordDrinks(giverId, receiverId, baseAmount, actionType, applyMultipliers = true) {
+  recordDrinks(giverId, receiverId, baseAmount, actionType, applyMultipliers = true, opts = {}) {
     const effective = applyMultipliers
       ? this.calculateEffectiveSips(receiverId, baseAmount, giverId)
       : baseAmount;
+
+    const hasJudasBonus = Boolean(
+      applyMultipliers &&
+      giverId &&
+      giverId !== receiverId &&
+      baseAmount > 0 &&
+      this.isJudas(giverId) &&
+      JUDAS_BONUS_ACTION_TYPES.has(actionType)
+    );
+    const finalEffective = hasJudasBonus ? effective + 1 : effective;
 
     const isLoserDouble = applyMultipliers && this.isLoserMultiplierApplied(receiverId, giverId);
     this.drinkHistory.push({
       giverId,
       receiverId,
-      amount: effective,
+      amount: finalEffective,
       baseAmount,
       actionType,
       isLoserDouble,
@@ -401,30 +482,86 @@ class SkinnamaEngine {
     });
 
     if (this.drinksReceived.has(receiverId)) {
-      this.drinksReceived.set(receiverId, this.drinksReceived.get(receiverId) + effective);
+      this.drinksReceived.set(receiverId, this.drinksReceived.get(receiverId) + finalEffective);
     }
     if (giverId && this.drinksGiven.has(giverId)) {
-      this.drinksGiven.set(giverId, this.drinksGiven.get(giverId) + effective);
+      this.drinksGiven.set(giverId, this.drinksGiven.get(giverId) + finalEffective);
     }
-    if (isLoserDouble && this.loserDrinksReceived.has(receiverId)) {
-      this.loserDrinksReceived.set(receiverId, this.loserDrinksReceived.get(receiverId) + (effective - baseAmount));
+    if (isLoserDouble && receiverId === this.currentLoserId && this.loserDrinksReceived.has(receiverId)) {
+      this.loserDrinksReceived.set(
+        receiverId,
+        this.loserDrinksReceived.get(receiverId) + Math.floor(effective / 2)
+      );
+    }
+
+    if (hasJudasBonus) {
+      this.lastJudasBonus = {
+        giverId,
+        giverName: this.getPlayer(giverId)?.name || 'De Judas',
+        targetName: this.getPlayer(receiverId)?.name || 'Speler',
+        bonusSips: 1
+      };
     }
 
     // Track round stats
     if (giverId === this.activeMonarchId && receiverId !== this.activeMonarchId) {
-      this.roundStats.sipsGivenTotal += effective;
+      this.roundStats.sipsGivenTotal += finalEffective;
       this.roundStats.baseSipsGiven += baseAmount;
       this.roundStats.sipsGivenByTarget.set(
         receiverId,
-        (this.roundStats.sipsGivenByTarget.get(receiverId) || 0) + effective
+        (this.roundStats.sipsGivenByTarget.get(receiverId) || 0) + finalEffective
       );
       this.roundStats.lastHitPlayerId = receiverId;
     }
     if (receiverId === this.activeMonarchId) {
-      this.roundStats.sipsReceivedByMonarch += effective;
+      this.roundStats.sipsReceivedByMonarch += finalEffective;
     }
 
-    return effective;
+    // In Love (Alliantie+): share penalty sips with partner (Loser 2x applies only to whoever carries Loser)
+    const loverId = this.getLoverIdOf(receiverId);
+    if (loverId && baseAmount > 0 && !opts.skipLoveShare && !NO_LOVE_SHARE_TYPES.has(actionType)) {
+      let sharedSips = baseAmount;
+      if (applyMultipliers) {
+        const isFromMonarch = giverId && giverId === this.activeMonarchId && receiverId !== this.activeMonarchId;
+        if (isFromMonarch && this.isMonarchDoubleDamageActive) sharedSips *= 2;
+        if (giverId && giverId === this.currentLoserId) sharedSips *= 2;
+        if (loverId === this.currentLoserId) sharedSips *= 2;
+      }
+      const baseSharedBeforeJudas = sharedSips;
+      if (hasJudasBonus) sharedSips += 1;
+      const partnerIsLoser = Boolean(applyMultipliers && loverId === this.currentLoserId);
+      this.drinkHistory.push({
+        giverId: null,
+        receiverId: loverId,
+        amount: sharedSips,
+        baseAmount,
+        actionType: 'LOVE_SHARE',
+        isLoserDouble: partnerIsLoser,
+        timestamp: Date.now()
+      });
+      if (this.drinksReceived.has(loverId)) {
+        this.drinksReceived.set(loverId, this.drinksReceived.get(loverId) + sharedSips);
+      }
+      if (partnerIsLoser && this.loserDrinksReceived.has(loverId)) {
+        this.loserDrinksReceived.set(
+          loverId,
+          this.loserDrinksReceived.get(loverId) + Math.floor(baseSharedBeforeJudas / 2)
+        );
+      }
+      const srcP = this.getPlayer(receiverId);
+      const partnerP = this.getPlayer(loverId);
+      this.lastLoveShare = {
+        sourceId: receiverId,
+        sourceName: srcP?.name || 'Partner',
+        partnerId: loverId,
+        partnerName: partnerP?.name || 'Geliefde',
+        partnerAvatar: partnerP?.avatar || '💘',
+        sips: sharedSips,
+        isPartnerLoser: partnerIsLoser
+      };
+    }
+
+    return finalEffective;
   }
 
   settlePaybackDebt(giverId, receiverId) {
@@ -504,6 +641,9 @@ class SkinnamaEngine {
     this.lastSummary = null;
     this.currentIncident = null;
     this.rebellionState = null;
+    this.storyIncident = null;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
     this.recapData = null;
     this.taxData = null;
     this.phase = 'throne_intro';
@@ -534,13 +674,17 @@ class SkinnamaEngine {
     const hasAnyAlliance = this.alliances.length > 0;
 
     // Aggression pool
-    const aggPool = ['DISTRIBUTE', 'MOST_LIKELY', 'ROCK_PAPER_DRINK', 'LOSER'];
+    const aggPool = ['DISTRIBUTE', 'MOST_LIKELY', 'ROCK_PAPER_DRINK'];
+    if (this.players.some((p) => p.id !== this.activeMonarchId && p.id !== this.barferdiePlayerId)) {
+      aggPool.push('LOSER');
+    }
     if (paybackCandidates.length > 0) aggPool.push('PAYBACK');
     if (step === 3 && futureMonarchs.length >= 2) aggPool.push('ELIMINATION');
 
     // Politics pool
     const polPool = ['CURSE', 'COWBOY'];
-    if (!hasAnyAlliance && futureMonarchs.length >= 1) polPool.push('ALLIANCE');
+    const nonJudasFuture = futureMonarchs.filter((id) => !this.isJudas(id));
+    if (!hasAnyAlliance && !this.isJudas(this.activeMonarchId) && nonJudasFuture.length >= 1) polPool.push('ALLIANCE');
     if (step === 0 || step === 2) polPool.push('BLOOD_DEAL');
     if (step === 3) polPool.push('MANDATE_EXTENSION');
 
@@ -570,6 +714,9 @@ class SkinnamaEngine {
     this.lastSummary = null;
     this.currentIncident = null;
     this.rebellionState = null;
+    this.storyIncident = null;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
 
     if (this.eventStep >= this.maxEventsThisRound) {
       this.finishRoundToRecap();
@@ -609,6 +756,8 @@ class SkinnamaEngine {
 
   launchEvent(eventKey) {
     this.chosenDraftKey = null;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
     const meta = EVENT_CATALOG[eventKey];
     if (!meta) return;
 
@@ -703,7 +852,7 @@ class SkinnamaEngine {
       case 'ALLIANCE': {
         this.currentEvent = {
           ...base,
-          eligibleTargetIds: this.getFutureMonarchIds(),
+          eligibleTargetIds: this.getFutureMonarchIds().filter((id) => !this.isJudas(id)),
           stage: 'pick_target',
           draftTargetId: null,
           selectedTargetId: null,
@@ -755,13 +904,22 @@ class SkinnamaEngine {
       }
       case 'MANDATE_EXTENSION': {
         const allyId = this.getAllyIdOf(this.activeMonarchId);
-        const voters = this.players.filter((p) => p.id !== this.activeMonarchId).map((p) => p.id);
+        const monarchIsJudas = this.isJudas(this.activeMonarchId);
+        const voters = this.players
+          .filter((p) => p.id !== this.activeMonarchId && !this.isJudas(p.id))
+          .map((p) => p.id);
+        const excludedJudasIds = this.players
+          .filter((p) => this.isJudas(p.id))
+          .map((p) => p.id);
         this.currentEvent = {
           ...base,
           allyId,
+          monarchIsJudas,
+          excludedJudasIds,
+          totalVoters: voters.length + (monarchIsJudas ? 0 : 1),
           eligibleVoterIds: voters,
           stage: 'ready', // ready -> voting -> counting (0.8s) -> resolved
-          votes: { [this.activeMonarchId]: 'KEEP' }, // Monarch automatically votes KEEP
+          votes: monarchIsJudas ? {} : { [this.activeMonarchId]: 'KEEP' }, // Monarch automatically votes KEEP unless Judas
           result: null
         };
         break;
@@ -815,11 +973,13 @@ class SkinnamaEngine {
         break;
       }
       case 'HIGHER_LOWER_TRAIN': {
-        const firstCard = drawRandomCard();
+        const deck = buildShuffledDeck();
+        const firstCard = deck.pop();
         const others = this.players.filter((p) => p.id !== this.activeMonarchId);
         this.currentEvent = {
           ...base,
           stage: 'playing', // playing -> resolved
+          deck,
           cardHistory: [firstCard],
           currentCard: firstCard,
           pot: this.scaleSips(2),
@@ -856,67 +1016,179 @@ class SkinnamaEngine {
     this.phase = 'event_summary';
   }
 
+  triggerBarferdieIncident(barferId, extraLoserSips) {
+    const candidates = this.players.filter((p) => p.id !== barferId);
+    if (!candidates.length) return false;
+    const victim = candidates[Math.floor(Math.random() * candidates.length)];
+    const barfer = this.getPlayer(barferId);
+
+    this.triggeredStoryIncidents.add('BARFERDIE');
+    this.barferdiePlayerId = barferId;
+    this.currentLoserId = victim.id;
+
+    this.storyIncident = {
+      type: 'BARFERDIE',
+      afterAction: 'NEXT_STEP',
+      barferId,
+      barferName: barfer?.name || 'De Loser',
+      barferAvatar: barfer?.avatar || '🍺',
+      extraLoserSips,
+      victimId: victim.id,
+      victimName: victim.name,
+      victimAvatar: victim.avatar || '🍺'
+    };
+    this.phase = 'story_incident';
+
+    this.scheduleReveal({
+      kind: 'BARFERDIE_INTRO',
+      suspenseTitle: `${this.storyIncident.barferName} heeft al ${extraLoserSips} extra Loser-slokken op...`,
+      suspenseSubtitle: 'Dat was de druppel!!',
+      payload: null,
+      delayMs: 2400,
+      durationMs: 0
+    });
+    return true;
+  }
+
+  triggerInLoveIncident(alliance, reasonKey, reasonText, afterAction = 'NEXT_STEP') {
+    if (!alliance) return false;
+    const p1 = this.getPlayer(alliance.initiatorId);
+    const p2 = this.getPlayer(alliance.receiverId);
+    if (!p1 || !p2) return false;
+
+    this.triggeredStoryIncidents.add('IN_LOVE');
+    alliance.isInLove = true;
+    this.pendingLoveTrigger = null;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
+
+    this.storyIncident = {
+      type: 'IN_LOVE',
+      afterAction,
+      reasonKey,
+      reasonText,
+      p1Id: p1.id,
+      p1Name: p1.name,
+      p1Avatar: p1.avatar || '🍺',
+      p2Id: p2.id,
+      p2Name: p2.name,
+      p2Avatar: p2.avatar || '🍺'
+    };
+    this.phase = 'story_incident';
+
+    this.scheduleReveal({
+      kind: 'IN_LOVE_INTRO',
+      suspenseTitle: `${p1.name} & ${p2.name} zijn smoorverliefd geworden!`,
+      suspenseSubtitle: reasonText,
+      payload: null,
+      delayMs: 2400,
+      durationMs: 0
+    });
+    return true;
+  }
+
   advanceAfterSummary() {
     this.eventStep += 1;
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
 
-    // Check Reactive Rebellion (baseSipsGiven >= 8)
-    if (
-      this.eventStep < this.maxEventsThisRound &&
-      !this.roundStats.rebellionTriggeredThisRound &&
-      this.roundStats.baseSipsGiven >= 8
-    ) {
-      const allyId = this.getAllyIdOf(this.activeMonarchId);
-      const eligibleRebels = this.players
-        .filter((p) => p.id !== this.activeMonarchId && p.id !== allyId)
-        .map((p) => p.id);
+    // Rare Story Incident (max 1x per session, highest priority): Barferdie at >=10 extra Loser sips
+    if (!this.triggeredStoryIncidents.has('BARFERDIE') && this.currentLoserId) {
+      const extraLoserSips = this.loserDrinksReceived.get(this.currentLoserId) || 0;
+      if (extraLoserSips >= 10) {
+        if (this.triggerBarferdieIncident(this.currentLoserId, extraLoserSips)) {
+          return;
+        }
+      }
+    }
 
-      if (eligibleRebels.length > 0) {
-        this.roundStats.rebellionTriggeredThisRound = true;
-        this.rebellionState = {
-          allyId,
-          eligibleRebelIds: eligibleRebels,
-          rebelIds: [],
-          rolled: false,
-          success: null,
-          chancePct: 0
-        };
-        this.phase = 'rebellion';
-        this.schedulePlotAlert({
-          alertType: 'REBELLION',
-          suspenseTitle: '🔥 ALARM AAN TAFEL!',
-          suspenseSubtitle: 'De tafel pikt dit schrikbewind niet langer...',
-          badge: '🔥 KANSOPSTAND!',
-          headline: 'DE TAFEL KOMT IN OPSTAND!',
-          sub: `${this.getPlayer(this.activeMonarchId)?.name || 'De Monarch'} deelde te veel slokken uit!`
-        });
+    // Rare Story Incident 2 (max 1x per session): In Love (Alliantie+) queued by Dilemma or Mandate Extension
+    if (this.pendingLoveTrigger) {
+      const trig = this.pendingLoveTrigger;
+      this.pendingLoveTrigger = null;
+      const a = this.getActiveNonLoveAlliance();
+      if (a && !this.triggeredStoryIncidents.has('IN_LOVE') && Math.random() < trig.chance) {
+        this.triggerInLoveIncident(a, trig.reasonKey, trig.reasonText, 'NEXT_STEP');
         return;
       }
     }
 
-    // Check Incident (max 1x per round after Event 1, 2 or 3)
+    // Max 1 Mid-ronde Incident per bewind (na Event 1, 2 of 3)
+    // Prioriteit: 1) Kansopstand (crisis), 2) Vertrouwensbreuk, 3) Openstaande Rekening
     if (this.eventStep < this.maxEventsThisRound && !this.roundStats.incidentUsedThisRound) {
-      // 1. Betrayal incident if last hit player is an active ally
-      const lastHit = this.roundStats.lastHitPlayerId;
-      if (lastHit && this.hasAlliance(this.activeMonarchId, lastHit)) {
-        this.roundStats.incidentUsedThisRound = true;
-        this.currentIncident = {
-          type: 'BETRAYAL',
-          targetId: lastHit,
-          targetName: this.getPlayer(lastHit)?.name || 'Bondgenoot'
-        };
-        this.phase = 'incident';
-        this.schedulePlotAlert({
-          alertType: 'INCIDENT',
-          suspenseTitle: '💔 ONVERWACHT INCIDENT!',
-          suspenseSubtitle: 'Een heilig vredesverdrag staat op springen...',
-          badge: '💔 VERTROUWENSBREUK!',
-          headline: 'VERRAAD IN HET KONINKRIJK!',
-          sub: `Alliantie met ${this.currentIncident.targetName} in gevaar!`
-        });
-        return;
+      // 1. Reactive Rebellion (baseSipsGiven >= 8, or >= 6 if Monarch is Judas) — highest priority crisis incident
+      const rebellionThreshold = this.isJudas(this.activeMonarchId) ? 6 : 8;
+      if (!this.roundStats.rebellionTriggeredThisRound && this.roundStats.baseSipsGiven >= rebellionThreshold) {
+        const allyId = this.getAllyIdOf(this.activeMonarchId);
+        const eligibleRebels = this.players
+          .filter((p) => p.id !== this.activeMonarchId && p.id !== allyId)
+          .map((p) => p.id);
+
+        if (eligibleRebels.length > 0) {
+          this.roundStats.incidentUsedThisRound = true;
+          this.roundStats.rebellionTriggeredThisRound = true;
+          this.rebellionState = {
+            allyId,
+            eligibleRebelIds: eligibleRebels,
+            rebelIds: [],
+            rebelPower: 0,
+            rolled: false,
+            success: null,
+            chancePct: 0
+          };
+          this.phase = 'rebellion';
+          this.schedulePlotAlert({
+            alertType: 'REBELLION',
+            suspenseTitle: '🔥 ALARM AAN TAFEL!',
+            suspenseSubtitle: this.isJudas(this.activeMonarchId)
+              ? 'De tafel pikt dit schrikbewind van een Judas niet langer...'
+              : 'De tafel pikt dit schrikbewind niet langer...',
+            badge: '🔥 KANSOPSTAND!',
+            headline: 'DE TAFEL KOMT IN OPSTAND!',
+            sub: `${this.getPlayer(this.activeMonarchId)?.name || 'De Monarch'} deelde te veel slokken uit!`
+          });
+          return;
+        }
       }
 
-      // 2. Payback incident if someone owes monarch >= 3 unsettled sips
+      // 2. Betrayal incident ("De Verleiding"): existing alliance from an earlier round
+      //    + aggressive play (HOOGMOED OR >=1 AGGRESSION with >=3 sips given OR DISTRIBUTE picked)
+      //    + timing after Event 2 (50% chance) or Event 3 (100% if no mid-round incident yet)
+      if (this.eventStep === 2 || this.eventStep === 3) {
+        const activeAlliance = this.getActiveAllianceOf(this.activeMonarchId);
+        const hasPriorAlliance =
+          activeAlliance && !activeAlliance.isInLove && activeAlliance.formedAtMonarchIndex !== this.monarchIndex;
+        const onWarpath =
+          this.isMonarchDoubleDamageActive ||
+          (this.roundStats.categoryCounts.AGGRESSION >= 1 && this.roundStats.sipsGivenTotal >= 3) ||
+          this.currentRoundDraftKeys.includes('DISTRIBUTE');
+        const timingOk = this.eventStep === 3 || Math.random() < 0.5;
+
+        if (hasPriorAlliance && onWarpath && timingOk) {
+          const allyId =
+            activeAlliance.initiatorId === this.activeMonarchId
+              ? activeAlliance.receiverId
+              : activeAlliance.initiatorId;
+          this.roundStats.incidentUsedThisRound = true;
+          this.currentIncident = {
+            type: 'BETRAYAL',
+            targetId: allyId,
+            targetName: this.getPlayer(allyId)?.name || 'Bondgenoot'
+          };
+          this.phase = 'incident';
+          this.schedulePlotAlert({
+            alertType: 'INCIDENT',
+            suspenseTitle: '💔 DE VERLEIDING!',
+            suspenseSubtitle: 'Je bent op oorlogspad... blijft het vredesverdrag heel?',
+            badge: '💔 VERTROUWENSBREUK!',
+            headline: 'VERRAAD IN HET KONINKRIJK!',
+            sub: `Alliantie met ${this.currentIncident.targetName} op de proef gesteld!`
+          });
+          return;
+        }
+      }
+
+      // 3. Payback incident if someone owes monarch >= 3 unsettled sips
       const debtCandidates = this.getPaybackDebtCandidates(this.activeMonarchId);
       if (debtCandidates.length > 0) {
         const top = debtCandidates.sort((a, b) => b.totalDebt - a.totalDebt)[0];
@@ -1052,6 +1324,11 @@ class SkinnamaEngine {
 
   finishRoundToRecap() {
     this.cleanup();
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
+    this.alliances.forEach((a) => {
+      a.reignsSurvived = (a.reignsSurvived || 0) + 1;
+    });
     this.cooldownHistory.push([...this.currentRoundDraftKeys]);
     if (this.cooldownHistory.length > 2) {
       this.cooldownHistory.shift();
@@ -1098,8 +1375,25 @@ class SkinnamaEngine {
   }
 
   checkSmallPlayerTaxOrNextMonarch() {
-    // 50% chance of SmallPlayerTax between rounds if there is a next monarch
+    this.lastLoveShare = null;
+    this.lastJudasBonus = null;
     const hasNext = this.getFutureMonarchIds().length > 0;
+
+    // Story Incident 2 fallback trigger: alliance survives >= 2 monarch reigns (35% chance)
+    if (hasNext) {
+      const a = this.getActiveNonLoveAlliance();
+      if (a && (a.reignsSurvived || 0) >= 2 && !this.triggeredStoryIncidents.has('IN_LOVE') && Math.random() < 0.35) {
+        this.triggerInLoveIncident(
+          a,
+          'LONG_BOND',
+          'Al twee regeerperiodes onafscheidelijk — Cupido kon niet langer wachten!',
+          'NEXT_MONARCH'
+        );
+        return;
+      }
+    }
+
+    // 50% chance of SmallPlayerTax between rounds if there is a next monarch
     if (hasNext && Math.random() < 0.5) {
       const sorted = this.players
         .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, received: this.drinksReceived.get(p.id) || 0 }))
@@ -1111,15 +1405,29 @@ class SkinnamaEngine {
         const diff = highest.received - lowest.received;
         if (diff > 0) {
           const taxSips = Math.min(4, diff);
+          const lovePartnerId = this.getLoverIdOf(lowest.id);
+          const lovePartner = lovePartnerId ? this.getPlayer(lovePartnerId) : null;
           this.taxData = {
             lowestPlayerId: lowest.id,
             lowestPlayerName: lowest.name,
             lowestDrinks: lowest.received,
             highestPlayerName: highest.name,
             highestDrinks: highest.received,
-            taxSips
+            taxSips,
+            lovePartnerId: lovePartner ? lovePartner.id : null,
+            lovePartnerName: lovePartner ? lovePartner.name : null,
+            lovePartnerAvatar: lovePartner ? lovePartner.avatar || '💘' : null,
+            lovePartnerSips: lovePartner ? taxSips : 0
           };
           this.phase = 'small_player_tax';
+          this.schedulePlotAlert({
+            alertType: 'INTERVAL',
+            suspenseTitle: '🍺 INTERVAL-INCIDENT!',
+            suspenseSubtitle: 'De koninklijke belastingdienst controleert de glazen...',
+            badge: '🍺 KLEINE SPELER BELASTING!',
+            headline: 'TIJD OM BIJ TE BENEN!',
+            sub: `${this.taxData.lowestPlayerName} staat het droogst aan de bar!`
+          });
           return;
         }
       }
@@ -1181,7 +1489,7 @@ class SkinnamaEngine {
       }
 
       case 'RESOLVE_INCIDENT': {
-        if (this.phase !== 'incident' || !this.currentIncident || !this.canActAsMonarch(actor)) return {};
+        if (this.phase !== 'incident' || !this.currentIncident || this.currentIncident.resolved || !this.canActAsMonarch(actor)) return {};
         if (this.currentIncident.type === 'BETRAYAL') {
           if (action.choice === 'BETRAY') {
             this.alliances = this.alliances.filter(
@@ -1190,19 +1498,24 @@ class SkinnamaEngine {
             );
             this.roundStats.alliancesBroken += 1;
             const sips = this.recordDrinks(this.activeMonarchId, this.currentIncident.targetId, 3, 'BETRAYAL');
-            this.completeEventWithSummary({
-              category: 'AGGRESSION',
-              title: '💔 Verraad!',
-              headline: `${this.currentIncident.targetName} is verraden!`,
-              detail: `De alliantie is verbroken. ${this.currentIncident.targetName} drinkt ${sips} strafslokken!`
-            });
+            this.judasPlayerIds.add(this.activeMonarchId);
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'BETRAY',
+              calloutCategory: 'AGGRESSION',
+              calloutMain: `💔 VERRAAD! ${this.currentIncident.targetName} drinkt ${sips} strafslokken!`,
+              calloutSub: 'Het vredesverdrag is verscheurd — jij draagt nu status 🗡️ Judas (+1 slok op aanvallen/duels & Opruier, maar geen allianties/stemrecht & opstand bij 6 slokken)!'
+            };
           } else {
-            this.completeEventWithSummary({
-              category: 'POLITICS',
-              title: '🤝 Loyaal Gebleven',
-              headline: 'Het vredesverdrag blijft intact.',
-              detail: 'Geen extra strafslokken uitgedeeld.'
-            });
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'LOYAL',
+              calloutCategory: 'POLITICS',
+              calloutMain: '🤝 LOYAAL GEBLEVEN!',
+              calloutSub: `Het vredesverdrag met ${this.currentIncident.targetName} blijft intact. Geen strafslokken!`
+            };
           }
           return { changed: true };
         }
@@ -1216,27 +1529,56 @@ class SkinnamaEngine {
               'INCIDENT_PAYBACK'
             );
             this.settlePaybackDebt(this.currentIncident.targetId, this.activeMonarchId);
-            this.completeEventWithSummary({
-              category: 'AGGRESSION',
-              title: '⚡ Rekening Vereffend!',
-              headline: `${this.currentIncident.targetName} drinkt ${sips} wraakslokken!`,
-              detail: 'De openstaande schuld is direct vereffend.'
-            });
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'REVENGE',
+              calloutCategory: 'AGGRESSION',
+              calloutMain: `⚡ WRAAK GENOMEN! ${this.currentIncident.targetName} drinkt ${sips} wraakslokken!`,
+              calloutSub: 'De openstaande rekening is direct vereffend.'
+            };
           } else {
             this.settlePaybackDebt(this.currentIncident.targetId, this.activeMonarchId);
             const others = this.players.filter((p) => p.id !== this.activeMonarchId);
             const lucky = others[Math.floor(Math.random() * others.length)];
             const sips = lucky ? this.recordDrinks(this.activeMonarchId, lucky.id, 1, 'MERCY_SIP') : 0;
-            this.completeEventWithSummary({
-              category: 'POLITICS',
-              title: '🕊️ Genade Getoond',
-              headline: `Schuld van ${this.currentIncident.targetName} kwijtgescholden!`,
-              detail: lucky ? `${lucky.name} krijgt alsnog ${sips} genade-slok.` : ''
-            });
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'MERCY',
+              calloutCategory: 'POLITICS',
+              calloutMain: `🕊️ GENADE GETOOND! Schuld van ${this.currentIncident.targetName} kwijtgescholden!`,
+              calloutSub: lucky ? `${lucky.name} krijgt alsnog ${sips} genade-slok.` : 'Geen extra slokken uitgedeeld.'
+            };
           }
           return { changed: true };
         }
         return {};
+      }
+
+      case 'INCIDENT_CONTINUE': {
+        if (this.phase !== 'incident' || !this.currentIncident || !this.currentIncident.resolved || !this.canActAsMonarch(actor)) return {};
+        if (this.currentIncident.type === 'BETRAYAL' && this.currentIncident.chosen === 'LOYAL') {
+          const a = this.getActiveNonLoveAlliance();
+          if (!this.triggeredStoryIncidents.has('IN_LOVE') && a && Math.random() < 0.5) {
+            this.triggerInLoveIncident(a, 'LOYAL', "Na zo'n trouwe keuze tegen verraad slaat de vonk over!", 'NEXT_STEP');
+            return { changed: true };
+          }
+        }
+        this.startNextStep();
+        return { changed: true };
+      }
+
+      case 'STORY_CONTINUE': {
+        if (this.phase !== 'story_incident' || !this.storyIncident || !this.canActAsMonarch(actor)) return {};
+        const nextAction = this.storyIncident.afterAction || 'NEXT_STEP';
+        this.storyIncident = null;
+        if (nextAction === 'NEXT_MONARCH') {
+          this.startMonarchTurn(this.monarchIndex + 1);
+        } else {
+          this.startNextStep();
+        }
+        return { changed: true };
       }
 
       case 'REBELLION_JOIN': {
@@ -1245,7 +1587,9 @@ class SkinnamaEngine {
         if (!pid || !this.rebellionState.eligibleRebelIds.includes(pid)) return {};
         if (!this.rebellionState.rebelIds.includes(pid)) {
           this.rebellionState.rebelIds.push(pid);
-          this.recordDrinks(null, pid, 2, 'REBELLION_STAKE', false);
+          const stake = this.isJudas(pid) ? 1 : 2;
+          this.recordDrinks(null, pid, stake, 'REBELLION_STAKE', false);
+          this.rebellionState.rebelPower = this.getRebelPower(this.rebellionState.rebelIds);
         }
         return { changed: true };
       }
@@ -1255,15 +1599,19 @@ class SkinnamaEngine {
         if (!this.canActAsMonarch(actor)) return {};
         const r = this.rebellionState.rebelIds.length;
         const n = this.players.length;
-        const prob = r / n;
-        const success = r > 0 && Math.random() < prob;
-        const chancePct = Math.round(prob * 100);
+        const power = this.getRebelPower(this.rebellionState.rebelIds);
+        this.rebellionState.rebelPower = power;
+        const prob = Math.min(1, power / n);
+        const success = power > 0 && Math.random() < prob;
+        const chancePct = Math.min(100, Math.round(prob * 100));
 
         this.scheduleReveal({
           kind: 'REBELLION_ROLL',
           suspenseTitle: '🔥 De opstand barst los...',
-          suspenseSubtitle: `${r} van de ${n} spelers rebelleren (${chancePct}% kans op succes)!`,
-          payload: { chancePct, success, rebelCount: r, totalPlayers: n },
+          suspenseSubtitle: power !== r
+            ? `${r} ${r === 1 ? 'rebel' : 'rebellen'} (kracht ${power}/${n} → ${chancePct}% kans op succes)!`
+            : `${r} van de ${n} spelers rebelleren (${chancePct}% kans op succes)!`,
+          payload: { chancePct, success, rebelCount: r, rebelPower: power, totalPlayers: n },
           delayMs: 800,
           durationMs: 1800,
           onFinish: () => {
@@ -1284,6 +1632,17 @@ class SkinnamaEngine {
           this.roundStats.abortedEarly = true;
           this.finishRoundToRecap();
         } else {
+          const a = this.getActiveNonLoveAlliance();
+          const monarchInAlliance = a && (a.initiatorId === this.activeMonarchId || a.receiverId === this.activeMonarchId);
+          if (monarchInAlliance && !this.triggeredStoryIncidents.has('IN_LOVE') && Math.random() < 0.5) {
+            this.triggerInLoveIncident(
+              a,
+              'REBELLION_SURVIVED',
+              'Jullie twee tegen de hele opstandige taverne — ware liefde!',
+              'NEXT_STEP'
+            );
+            return { changed: true };
+          }
           this.startNextStep();
         }
         return { changed: true };
@@ -1424,8 +1783,9 @@ class SkinnamaEngine {
               durationMs: 0,
               onFinish: () => {
                 if (isTie) {
-                  this.recordDrinks(null, p1Id, 1, 'RPS_TIE', false);
-                  this.recordDrinks(null, p2Id, 1, 'RPS_TIE', false);
+                  const bothLovers = this.getLoverIdOf(p1Id) === p2Id;
+                  this.recordDrinks(null, p1Id, 1, 'RPS_TIE', false, { skipLoveShare: bothLovers });
+                  this.recordDrinks(null, p2Id, 1, 'RPS_TIE', false, { skipLoveShare: bothLovers });
                   ev.result = {
                     isTie: true,
                     winnerId: null,
@@ -1481,13 +1841,13 @@ class SkinnamaEngine {
       }
       if (action.sub === 'SELECT_TARGET') {
         const target = this.getPlayer(action.targetId);
-        if (!target || target.id === this.activeMonarchId) return {};
+        if (!target || target.id === this.activeMonarchId || target.id === this.barferdiePlayerId) return {};
         ev.draftTargetId = ev.draftTargetId === target.id ? null : target.id;
         return { changed: true };
       }
       if (action.sub === 'CONFIRM_TARGET' || action.targetId) {
         const target = this.getPlayer(ev.draftTargetId || action.targetId);
-        if (!target || target.id === this.activeMonarchId) return {};
+        if (!target || target.id === this.activeMonarchId || target.id === this.barferdiePlayerId) return {};
         this.currentLoserId = target.id;
         ev.stage = 'resolved';
         ev.selectedTargetId = target.id;
@@ -1616,7 +1976,13 @@ class SkinnamaEngine {
         const tid = ev.draftTargetId || action.targetId;
         if (!ev.eligibleTargetIds.includes(tid)) return {};
         const target = this.getPlayer(tid);
-        this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: target.id });
+        this.alliances.push({
+          initiatorId: this.activeMonarchId,
+          receiverId: target.id,
+          formedAtMonarchIndex: this.monarchIndex,
+          isInLove: false,
+          reignsSurvived: 0
+        });
         this.roundStats.alliancesFormed += 1;
         ev.stage = 'resolved';
         ev.selectedTargetId = target.id;
@@ -1710,6 +2076,8 @@ class SkinnamaEngine {
       if (ev.stage === 'victim_drinking') {
         if (!this.canActAsMonarch(actor)) return {};
         if (action.sub === 'CONFIRM_VICTIM_DRANK') {
+          this.lastLoveShare = null;
+          this.lastJudasBonus = null;
           ev.stage = 'pick_revenge';
           ev.draftRevengeId = null;
           return { changed: true };
@@ -1754,6 +2122,9 @@ class SkinnamaEngine {
         if (!this.canActAsMonarch(actor)) return {};
         if (action.sub === 'OPEN_VOTE') {
           ev.stage = 'voting';
+          if (ev.eligibleVoterIds.length === 0) {
+            this.resolveMandateExtension();
+          }
           return { changed: true };
         }
         return {};
@@ -2029,7 +2400,10 @@ class SkinnamaEngine {
       if (!allowed) return {};
 
       const guess = action.guess === 'LOWER' ? 'LOWER' : 'HIGHER';
-      const nextCard = drawRandomCard();
+      if (!ev.deck || ev.deck.length === 0) {
+        ev.deck = buildShuffledDeck(ev.currentCard);
+      }
+      const nextCard = ev.deck.pop();
       const prev = ev.currentCard;
       const isTie = nextCard.value === prev.value;
       const correct = (guess === 'HIGHER' && nextCard.value > prev.value) ||
@@ -2038,21 +2412,21 @@ class SkinnamaEngine {
       ev.cardHistory.push(nextCard);
       ev.currentCard = nextCard;
 
-      if (isTie) {
-        ev.pot += 2;
+      if (correct) {
+        ev.pot += 1;
         ev.streak += 1;
-        ev.lastOutcome = `⚖️ Gelijk (${nextCard.label})! +2 slokken in de pot (nu ${ev.pot}).`;
-        ev.turnIndex += 1;
-      } else if (correct) {
-        ev.streak += 1;
-        ev.lastOutcome = `✅ Goed! ${nextCard.label} was ${guess === 'HIGHER' ? 'hoger' : 'lager'} dan ${prev.label}.`;
+        ev.lastOutcome = `✅ Goed! ${nextCard.label} was ${guess === 'HIGHER' ? 'hoger' : 'lager'} dan ${prev.label}. (+1 in de pot → ${ev.pot})`;
         ev.turnIndex += 1;
       } else {
         const player = this.getPlayer(currentPlayerId);
         const sips = this.recordDrinks(null, currentPlayerId, ev.pot, 'HIGHER_LOWER_FAIL');
         ev.stage = 'resolved';
-        ev.lastOutcome = `💥 Fout! ${player?.name} gokte ${guess === 'HIGHER' ? 'hoger' : 'lager'} op ${prev.label}, maar trok ${nextCard.label}.`;
-        ev.calloutMain = `🚂 ONTSPOORD! ${player?.name} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
+        ev.lastOutcome = isTie
+          ? `⚖️ Gelijk! ${nextCard.label} op ${prev.label} — de trein stopt!`
+          : `💥 Fout! ${player?.name} gokte ${guess === 'HIGHER' ? 'hoger' : 'lager'} op ${prev.label}, maar trok ${nextCard.label}.`;
+        ev.calloutMain = isTie
+          ? `⚖️ GELIJK — ONTSPOORD! ${player?.name} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`
+          : `🚂 ONTSPOORD! ${player?.name} drinkt ${sips} ${sips === 1 ? 'slok' : 'slokken'}!`;
         ev.calloutSub = `Reeks gestopt op ${ev.streak} ${ev.streak === 1 ? 'kaart' : 'kaarten'} • Pot was ${ev.pot} slokken${sips > ev.pot ? ' (incl. verdubbelaar)' : ''}.`;
       }
       return { changed: true };
@@ -2091,10 +2465,10 @@ class SkinnamaEngine {
     const vals = Object.values(ev.votes);
     const keepCount = vals.filter((v) => v === 'KEEP').length;
     const deposeCount = vals.filter((v) => v === 'DEPOSE').length;
-    const approved = keepCount >= deposeCount;
-    const total = Math.max(1, keepCount + deposeCount);
-    const keepPct = Math.round((keepCount / total) * 100);
-    const deposePct = 100 - keepPct;
+    const totalVotes = keepCount + deposeCount;
+    const approved = totalVotes > 0 && keepCount >= deposeCount;
+    const keepPct = totalVotes > 0 ? Math.round((keepCount / totalVotes) * 100) : 0;
+    const deposePct = totalVotes > 0 ? 100 - keepPct : 0;
 
     ev.stage = 'counting';
     if (this.revealTimer) {
@@ -2107,6 +2481,13 @@ class SkinnamaEngine {
       if (!this.currentEvent || this.currentEvent.key !== 'MANDATE_EXTENSION') return;
       if (approved) {
         this.maxEventsThisRound += 1;
+        if (ev.allyId && !this.triggeredStoryIncidents.has('IN_LOVE') && this.getActiveNonLoveAlliance()) {
+          this.pendingLoveTrigger = {
+            chance: 0.4,
+            reasonKey: 'MANDATE_WON',
+            reasonText: 'Samen door dik en dun op de troon gebleven!'
+          };
+        }
       }
       ev.result = {
         approved,
@@ -2153,11 +2534,28 @@ class SkinnamaEngine {
         const minority = aVoters.length < bVoters.length ? aVoters : bVoters;
         minorityOption = aVoters.length < bVoters.length ? 'A' : 'B';
         const minorityNames = minority.map((id) => {
-          const sips = this.recordDrinks(null, id, ev.baseSips, 'DILEMMA_MINORITY');
+          const loverId = this.getLoverIdOf(id);
+          const loverInMinority = Boolean(loverId && minority.includes(loverId));
+          const sips = this.recordDrinks(null, id, ev.baseSips, 'DILEMMA_MINORITY', true, { skipLoveShare: loverInMinority });
           return `${this.getPlayer(id)?.name} (${sips})`;
         });
         calloutMain = `🍺 Minderheid (Optie ${minorityOption}) drinkt: ${minorityNames.join(', ')}`;
         calloutSub = `Uitslag: ${aVoters.length}× Optie A (${aPct}%) vs ${bVoters.length}× Optie B (${bPct}%)`;
+      }
+
+      // Story Incident 2 trigger: allied couple voted the exact same Dilemma option (35% chance)
+      const nonLoveAlliance = this.getActiveNonLoveAlliance();
+      if (
+        nonLoveAlliance &&
+        !this.triggeredStoryIncidents.has('IN_LOVE') &&
+        ev.votes[nonLoveAlliance.initiatorId] &&
+        ev.votes[nonLoveAlliance.initiatorId] === ev.votes[nonLoveAlliance.receiverId]
+      ) {
+        this.pendingLoveTrigger = {
+          chance: 0.35,
+          reasonKey: 'DILEMMA_SYNC',
+          reasonText: 'Jullie denken precies hetzelfde bij Het Dilemma — echte soulmates!'
+        };
       }
 
       ev.result = {
@@ -2223,7 +2621,13 @@ class SkinnamaEngine {
         if (!firstOther) return { changed: false };
         if (action.incidentType === 'BETRAYAL') {
           if (!this.hasAlliance(this.activeMonarchId, firstOther.id)) {
-            this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: firstOther.id });
+            this.alliances.push({
+              initiatorId: this.activeMonarchId,
+              receiverId: firstOther.id,
+              formedAtMonarchIndex: -1,
+              isInLove: false,
+              reignsSurvived: 0
+            });
           }
           this.currentIncident = {
             type: 'BETRAYAL',
@@ -2270,6 +2674,7 @@ class SkinnamaEngine {
           allyId,
           eligibleRebelIds: eligibleRebels,
           rebelIds: [],
+          rebelPower: 0,
           rolled: false,
           success: null,
           chancePct: 0
@@ -2294,15 +2699,40 @@ class SkinnamaEngine {
       case 'TRIGGER_TAX': {
         this.cleanup();
         const lowest = firstOther || this.players[0];
+        const lovePartnerId = this.getLoverIdOf(lowest.id);
+        const lovePartner = lovePartnerId ? this.getPlayer(lovePartnerId) : null;
         this.taxData = {
           lowestPlayerId: lowest.id,
           lowestPlayerName: lowest.name,
           lowestDrinks: this.drinksReceived.get(lowest.id) || 0,
           highestPlayerName: this.getPlayer(this.activeMonarchId)?.name || 'Monarch',
           highestDrinks: (this.drinksReceived.get(lowest.id) || 0) + 3,
-          taxSips: 3
+          taxSips: 3,
+          lovePartnerId: lovePartner ? lovePartner.id : null,
+          lovePartnerName: lovePartner ? lovePartner.name : null,
+          lovePartnerAvatar: lovePartner ? lovePartner.avatar || '💘' : null,
+          lovePartnerSips: lovePartner ? 3 : 0
         };
         this.phase = 'small_player_tax';
+        this.schedulePlotAlert({
+          alertType: 'INTERVAL',
+          suspenseTitle: '🍺 INTERVAL-INCIDENT!',
+          suspenseSubtitle: 'De koninklijke belastingdienst controleert de glazen...',
+          badge: '🍺 KLEINE SPELER BELASTING!',
+          headline: 'TIJD OM BIJ TE BENEN!',
+          sub: `${this.taxData.lowestPlayerName} staat het droogst aan de bar!`
+        });
+        return { changed: true };
+      }
+
+      case 'TRIGGER_BARFERDIE': {
+        this.cleanup();
+        const barferId = this.currentLoserId || firstOther?.id || this.players[0]?.id;
+        if (!barferId) return { changed: false };
+        const sips = Math.max(10, this.loserDrinksReceived.get(barferId) || 0);
+        this.loserDrinksReceived.set(barferId, sips);
+        this.triggeredStoryIncidents.delete('BARFERDIE');
+        this.triggerBarferdieIncident(barferId, sips);
         return { changed: true };
       }
 
@@ -2320,11 +2750,124 @@ class SkinnamaEngine {
         return { changed: true };
       }
 
+      case 'TRIGGER_IN_LOVE': {
+        this.cleanup();
+        let alliance = this.alliances[0];
+        if (!alliance) {
+          if (!firstOther) return { changed: false };
+          alliance = {
+            initiatorId: this.activeMonarchId,
+            receiverId: firstOther.id,
+            formedAtMonarchIndex: -1,
+            isInLove: false,
+            reignsSurvived: 2
+          };
+          this.alliances.push(alliance);
+        }
+        this.triggeredStoryIncidents.delete('IN_LOVE');
+        alliance.isInLove = false;
+        this.triggerInLoveIncident(
+          alliance,
+          'LOYAL',
+          "Na zo'n trouwe keuze tegen verraad slaat de vonk over!",
+          'NEXT_STEP'
+        );
+        return { changed: true };
+      }
+
+      case 'GOTO_GAME_OVER': {
+        this.cleanup();
+        this.lastLoveShare = null;
+        this.lastJudasBonus = null;
+        this.currentEvent = null;
+        this.currentIncident = null;
+        this.rebellionState = null;
+        this.storyIncident = null;
+        this.activeMonarchId = null;
+        this.phase = 'game_over';
+        return { changed: true };
+      }
+
+      case 'TOGGLE_PLAYER_STATUS': {
+        const status = action.status;
+        if (status === 'HOOGMOED') {
+          this.isMonarchDoubleDamageActive = !this.isMonarchDoubleDamageActive;
+          return { changed: true };
+        }
+        const target = this.getPlayer(action.playerId) || this.getPlayer(this.activeMonarchId) || this.players[0];
+        if (!target) return { changed: false };
+
+        if (status === 'JUDAS') {
+          if (this.judasPlayerIds.has(target.id)) {
+            this.judasPlayerIds.delete(target.id);
+          } else {
+            this.judasPlayerIds.add(target.id);
+          }
+          return { changed: true };
+        }
+
+        if (status === 'LOSER') {
+          this.currentLoserId = this.currentLoserId === target.id ? null : target.id;
+          return { changed: true };
+        }
+
+        if (status === 'BARFERDIE') {
+          this.barferdiePlayerId = this.barferdiePlayerId === target.id ? null : target.id;
+          return { changed: true };
+        }
+
+        if (status === 'ALLIANCE' || status === 'IN_LOVE') {
+          const wantLove = status === 'IN_LOVE';
+          let p2 = this.getPlayer(action.partnerId);
+          if (!p2 || p2.id === target.id) {
+            p2 = this.players.find((p) => p.id !== target.id) || null;
+          }
+          if (!p2) return { changed: false };
+          const cur = this.alliances[0];
+          const samePair =
+            cur &&
+            ((cur.initiatorId === target.id && cur.receiverId === p2.id) ||
+              (cur.initiatorId === p2.id && cur.receiverId === target.id));
+          if (samePair && Boolean(cur.isInLove) === wantLove) {
+            this.alliances = [];
+          } else {
+            this.alliances = [
+              {
+                initiatorId: target.id,
+                receiverId: p2.id,
+                formedAtMonarchIndex: -1,
+                isInLove: wantLove,
+                reignsSurvived: wantLove ? 2 : 0
+              }
+            ];
+          }
+          return { changed: true };
+        }
+
+        return { changed: false };
+      }
+
+      case 'TOGGLE_JUDAS': {
+        if (!this.activeMonarchId) return { changed: false };
+        if (this.isJudas(this.activeMonarchId)) {
+          this.judasPlayerIds.delete(this.activeMonarchId);
+        } else {
+          this.judasPlayerIds.add(this.activeMonarchId);
+        }
+        return { changed: true };
+      }
+
       case 'TOGGLE_ALLIANCE': {
         if (this.alliances.length > 0) {
           this.alliances = [];
         } else if (firstOther) {
-          this.alliances.push({ initiatorId: this.activeMonarchId, receiverId: firstOther.id });
+          this.alliances.push({
+            initiatorId: this.activeMonarchId,
+            receiverId: firstOther.id,
+            formedAtMonarchIndex: -1,
+            isInLove: false,
+            reignsSurvived: 0
+          });
         }
         return { changed: true };
       }
@@ -2353,7 +2896,13 @@ class SkinnamaEngine {
         if (this.phase === 'small_player_tax' && monarchIsBot) {
           return this.handleAction(monarchActor, { type: 'ACCEPT_TAX' });
         }
+        if (this.phase === 'story_incident' && monarchIsBot) {
+          return this.handleAction(monarchActor, { type: 'STORY_CONTINUE' });
+        }
         if (this.phase === 'incident' && this.currentIncident && monarchIsBot) {
+          if (this.currentIncident.resolved) {
+            return this.handleAction(monarchActor, { type: 'INCIDENT_CONTINUE' });
+          }
           const choice = this.currentIncident.type === 'BETRAYAL'
             ? (Math.random() < 0.5 ? 'BETRAY' : 'LOYAL')
             : (Math.random() < 0.5 ? 'REVENGE' : 'MERCY');
@@ -2557,7 +3106,13 @@ class SkinnamaEngine {
                 if (valid.length) return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(valid).id });
               }
               return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
-            } else if (key === 'LOSER' || key === 'CURSE') {
+            } else if (key === 'LOSER') {
+              const valid = others.filter((p) => p.id !== this.barferdiePlayerId);
+              if (!ev.draftTargetId && valid.length) {
+                return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(valid).id });
+              }
+              return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'CONFIRM_TARGET' });
+            } else if (key === 'CURSE') {
               if (!ev.draftTargetId && others.length) {
                 return this.handleAction(monarchActor, { type: 'RESOLVE_EVENT', sub: 'SELECT_TARGET', targetId: pickRandom(others).id });
               }
@@ -2617,6 +3172,158 @@ class SkinnamaEngine {
     }
   }
 
+  computeGameOverSummary(scoreboard) {
+    const board = Array.isArray(scoreboard) ? scoreboard : [];
+    const totalSipsDrunk = board.reduce((sum, p) => sum + (p.received || 0), 0);
+    const roundsPlayed = this.completedRoundsHistory.length;
+    const awards = [];
+
+    // 1. De Spons van de Avond (hoogste received)
+    if (board.length > 0) {
+      const top = board[0];
+      awards.push({
+        key: 'SPONGE',
+        icon: '🍻',
+        title: 'De Spons van de Avond',
+        winnerName: top.name,
+        winnerAvatar: top.avatar || '🍺',
+        winnerIds: [top.id],
+        sub: top.received > 0
+          ? `${top.received} ${top.received === 1 ? 'slok' : 'slokken'} weggetikt aan de bar!`
+          : 'Nog helemaal droog gebleven!',
+        theme: 'gold'
+      });
+    }
+
+    // 2. Meest Meedogenloze Koning (hoogste given)
+    if (board.length > 0) {
+      const byGiven = [...board].sort((a, b) => (b.given || 0) - (a.given || 0));
+      const topGiver = byGiven[0];
+      const roundRec = this.completedRoundsHistory.find((r) => r.monarchId === topGiver.id);
+      const archNote = roundRec?.archetype?.title ? ` • ${roundRec.archetype.title}` : '';
+      awards.push({
+        key: 'TYRANT',
+        icon: '⚔️',
+        title: 'Meest Meedogenloze Koning',
+        winnerName: topGiver.name,
+        winnerAvatar: topGiver.avatar || '👑',
+        winnerIds: [topGiver.id],
+        sub: `${topGiver.given || 0} ${(topGiver.given || 0) === 1 ? 'slok' : 'slokken'} uitgedeeld${archNote}`,
+        theme: 'red'
+      });
+    }
+
+    // 3. Speciale verhaal-/status-awards (op strikte prioriteit, vul aan tot 4 awards)
+    const couple = this.getLoveCouple();
+    if (couple && awards.length < 4) {
+      const p1 = this.getPlayer(couple.initiatorId);
+      const p2 = this.getPlayer(couple.receiverId);
+      if (p1 && p2) {
+        awards.push({
+          key: 'COUPLE',
+          icon: '💘',
+          title: 'Koningskoppel',
+          winnerName: `${p1.name} & ${p2.name}`,
+          winnerAvatar: '💘',
+          winnerIds: [p1.id, p2.id],
+          sub: 'Samen door dik, dun én gedeelde slokken!',
+          theme: 'love'
+        });
+      }
+    }
+
+    if (this.judasPlayerIds.size > 0 && awards.length < 4) {
+      const firstJudasId = Array.from(this.judasPlayerIds)[0];
+      const jp = this.getPlayer(firstJudasId);
+      if (jp) {
+        const extraCount = this.judasPlayerIds.size - 1;
+        awards.push({
+          key: 'JUDAS',
+          icon: '🗡️',
+          title: 'De Achterbakse Judas',
+          winnerName: extraCount > 0 ? `${jp.name} (+${extraCount})` : jp.name,
+          winnerAvatar: jp.avatar || '🗡️',
+          winnerIds: Array.from(this.judasPlayerIds),
+          sub: 'Verraadde zijn bondgenoot voor macht & chaos!',
+          theme: 'judas'
+        });
+      }
+    }
+
+    if (this.barferdiePlayerId && awards.length < 4) {
+      const bp = this.getPlayer(this.barferdiePlayerId);
+      if (bp) {
+        awards.push({
+          key: 'BARFERDIE',
+          icon: '🤮',
+          title: 'Barferdie van de Avond',
+          winnerName: bp.name,
+          winnerAvatar: bp.avatar || '🤮',
+          winnerIds: [bp.id],
+          sub: 'Na 10+ extra Loser-slokken ging het mis!',
+          theme: 'slime'
+        });
+      }
+    }
+
+    if (this.currentLoserId && awards.length < 4) {
+      const lp = this.getPlayer(this.currentLoserId);
+      if (lp) {
+        awards.push({
+          key: 'LOSER',
+          icon: '🎯',
+          title: 'De Eeuwige Loser',
+          winnerName: lp.name,
+          winnerAvatar: lp.avatar || '🎯',
+          winnerIds: [lp.id],
+          sub: 'Sloot de avond af met dubbele schade (2×)!',
+          theme: 'red'
+        });
+      }
+    }
+
+    // Fallbacks tot 4 awards
+    if (awards.length < 4 && board.length > 0) {
+      const spongeId = board[0]?.id;
+      const dry = [...board].reverse().find((p) => p.id !== spongeId) || board[board.length - 1];
+      awards.push({
+        key: 'DRY',
+        icon: '🏜️',
+        title: 'De Droogkloot',
+        winnerName: dry.name,
+        winnerAvatar: dry.avatar || '🥤',
+        winnerIds: [dry.id],
+        sub: `Slechts ${dry.received || 0} ${(dry.received || 0) === 1 ? 'slok' : 'slokken'} op — tijd voor een inhaalslag!`,
+        theme: 'blue'
+      });
+    }
+
+    if (awards.length < 4 && board.length > 0) {
+      const allyAlliance = this.alliances[0];
+      const dipPlayer = allyAlliance
+        ? this.getPlayer(allyAlliance.initiatorId)
+        : [...board].sort((a, b) => (a.given || 0) - (b.given || 0))[0];
+      if (dipPlayer) {
+        awards.push({
+          key: 'DIPLOMAT',
+          icon: '🤝',
+          title: 'De Diplomaat',
+          winnerName: dipPlayer.name,
+          winnerAvatar: dipPlayer.avatar || '🕊️',
+          winnerIds: [dipPlayer.id],
+          sub: 'Hield het hoofd koel tussen alle taverne-chaos!',
+          theme: 'blue'
+        });
+      }
+    }
+
+    return {
+      awards: awards.slice(0, 4),
+      totalSipsDrunk,
+      roundsPlayed
+    };
+  }
+
   // ==========================================
   // PERSONALIZED STATE SNAPSHOT
   // ==========================================
@@ -2663,6 +3370,13 @@ class SkinnamaEngine {
       };
     }
 
+    if (eventView && eventView.key === 'HIGHER_LOWER_TRAIN') {
+      eventView = {
+        ...eventView,
+        deck: undefined
+      };
+    }
+
     const scoreboard = this.players
       .map((p) => ({
         id: p.id,
@@ -2672,6 +3386,9 @@ class SkinnamaEngine {
         given: this.drinksGiven.get(p.id) || 0,
         loserSips: this.loserDrinksReceived.get(p.id) || 0,
         isLoser: p.id === this.currentLoserId,
+        isBarferdie: p.id === this.barferdiePlayerId,
+        isInLove: this.isPlayerInLove(p.id),
+        isJudas: this.isJudas(p.id),
         isMonarch: p.id === this.activeMonarchId,
         isEliminated: this.eliminatedMonarchIds.has(p.id),
         allyId: this.getAllyIdOf(p.id)
@@ -2709,7 +3426,8 @@ class SkinnamaEngine {
         rank: monarchIdxInBoard >= 0 ? monarchIdxInBoard + 1 : 1,
         totalPlayers: this.players.length,
         topDebtors: debts,
-        allyName: allyId ? this.getPlayer(allyId)?.name || null : null
+        allyName: allyId ? this.getPlayer(allyId)?.name || null : null,
+        isAllyInLove: Boolean(allyId && this.isPlayerInLove(monarch.id))
       };
     }
 
@@ -2731,17 +3449,27 @@ class SkinnamaEngine {
       isMonarchDoubleDamageActive: this.isMonarchDoubleDamageActive,
       currentLoserId: this.currentLoserId,
       currentLoserName: this.getPlayer(this.currentLoserId)?.name || null,
+      barferdieId: this.barferdiePlayerId,
+      barferdieName: this.getPlayer(this.barferdiePlayerId)?.name || null,
+      judasNames: this.getJudasNames(),
+      storyIncident: this.storyIncident,
+      lastLoveShare: this.lastLoveShare,
+      lastJudasBonus: this.lastJudasBonus,
       alliances: this.alliances.map((a) => ({
         initiatorId: a.initiatorId,
         initiatorName: this.getPlayer(a.initiatorId)?.name,
         receiverId: a.receiverId,
-        receiverName: this.getPlayer(a.receiverId)?.name
+        receiverName: this.getPlayer(a.receiverId)?.name,
+        isInLove: Boolean(a.isInLove)
       })),
       players: this.players.map((p) => ({
         id: p.id,
         name: p.name,
         avatar: p.avatar,
         isLoser: p.id === this.currentLoserId,
+        isBarferdie: p.id === this.barferdiePlayerId,
+        isInLove: this.isPlayerInLove(p.id),
+        isJudas: this.isJudas(p.id),
         isAlliedWithMonarch: this.hasAlliance(this.activeMonarchId, p.id),
         isMonarch: p.id === this.activeMonarchId,
         isEliminated: this.eliminatedMonarchIds.has(p.id),
@@ -2752,10 +3480,13 @@ class SkinnamaEngine {
       currentEvent: eventView,
       lastSummary: this.lastSummary,
       currentIncident: this.currentIncident,
-      rebellionState: this.rebellionState,
+      rebellionState: this.rebellionState
+        ? { ...this.rebellionState, rebelPower: this.getRebelPower(this.rebellionState.rebelIds) }
+        : null,
       recapData: this.recapData,
       taxData: this.taxData,
       scoreboard,
+      gameOverSummary: this.phase === 'game_over' ? this.computeGameOverSummary(scoreboard) : null,
       completedRoundsHistory: this.completedRoundsHistory
     };
   }
