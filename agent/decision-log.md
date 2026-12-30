@@ -217,3 +217,9 @@ Chronologisch overzicht van alle belangrijke product-, UX- en technische besliss
 - **Context:** `game_over` was het laatste scherm met de oude, platte layout en miste een directe herstartknop voor dezelfde tafel.
 - **Beslissing:** `computeGameOverSummary(scoreboard)` in `SkinnamaEngine` berekent `totalSipsDrunk`, `roundsPlayed` en 4 dynamische **Avond-awards** (*De Spons*, *Meest Meedogenloze Koning* + 2 status-/verhaal-awards op prioriteit met fallbacks). `game_over` omgebouwd naar een 2-koloms 16:9 `.sk-stage-active` stripboek-finale met medaille-ranglijst, persoonlijke eindstand + awards op spelers-telefoons en een **🔄 Nog een potje met deze tafel**-knop (`REMATCH` → `host:start_quiz` met veilige `cleanup()` in `GameManager`).
 - **Gevolgen:** Elk scherm in SkinnamaDrink deelt nu dezelfde koninklijke 16:9 stijl en groepen kunnen zonder opnieuw QR-scannen direct door naar het volgende potje.
+
+## D036 — Nieuw Mid-ronde Incident: 💸 Staatsschuld (+ easter egg & `playerProfiles`)
+- **Datum:** 2026-12-30
+- **Context:** De gebruiker wilde een scherp gunfactor-dilemma als zeldzaam Mid-ronde Incident zonder overlap met het bestaande *Openstaande Rekening* (Payback) incident.
+- **Beslissing:** **💸 Staatsschuld** toegevoegd na Event 3 (`8%` kans standaard; `15%` easter egg voor *Bengt*, *Martijn* of *Rik*), met `PLOT_ALERT` alarm-flits en 2-kaarten keuze: *Laat het Volk betalen* (rood: iedereen behalve monarch drinkt `scaleSips(2)` = `1/2/3`, zonder dubbele `LOVE_SHARE` als beide geliefden in het volk zitten) of *Uit eigen zak betalen* (blauw: monarch drinkt `scaleSips(3)` = `2/3/4`). Keuze wordt opgeslagen in nieuwe `playerProfiles`-structuur (`stateDebtChoices`) als basis voor toekomstige spelersprofielen.
+- **Gevolgen:** Sterk sociaal moment aan tafel met 0% keuzegeluk, plus herbruikbare profiel-opslag per speler.

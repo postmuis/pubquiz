@@ -322,6 +322,7 @@ document.getElementById('btnDebugLaunchIncident').addEventListener('click', () =
   const inc = document.getElementById('debugIncidentSelect').value;
   if (inc === 'INC_PAYBACK') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'PAYBACK' });
   else if (inc === 'INC_BETRAYAL') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'BETRAYAL' });
+  else if (inc === 'INC_STATE_DEBT') socket.emit('host:debug_skinnama', { type: 'TRIGGER_INCIDENT', incidentType: 'STATE_DEBT' });
   else if (inc === 'REBELLION') socket.emit('host:debug_skinnama', { type: 'TRIGGER_REBELLION' });
   else if (inc === 'TAX') socket.emit('host:debug_skinnama', { type: 'TRIGGER_TAX' });
   else if (inc === 'STORY_BARFERDIE') socket.emit('host:debug_skinnama', { type: 'TRIGGER_BARFERDIE' });

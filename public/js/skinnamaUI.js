@@ -1721,11 +1721,17 @@
       const inc = state.currentIncident;
       if (inc.resolved) {
         if (!state.canControl) return waitBox(esc(inc.calloutMain || 'Bekijk de uitslag op het grote scherm!'));
-        return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(inc.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="INCIDENT_CONT">Volgend Event →</button></div>`;
+        const contLabel = inc.type === 'STATE_DEBT' ? '✅ Slokken gedronken → Volgend Event' : 'Volgend Event →';
+        return `<div class="card" style="text-align:center;"><p style="font-weight:700; margin-bottom:12px;">${esc(inc.calloutMain)}</p><button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="INCIDENT_CONT">${contLabel}</button></div>`;
       }
       if (!state.canControl) return waitBox(`${mName} beslist over het incident...`);
       if (inc.type === 'BETRAYAL') {
         return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="INCIDENT_CHOICE" data-choice="BETRAY">🗡️ VERRAAD (+3 slokken)</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="INCIDENT_CHOICE" data-choice="LOYAL">🤝 BLIJF LOYAAL</button></div>`;
+      }
+      if (inc.type === 'STATE_DEBT') {
+        const pUnit = inc.peopleSips === 1 ? 'slok' : 'slokken';
+        const sUnit = inc.selfSips === 1 ? 'slok' : 'slokken';
+        return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="INCIDENT_CHOICE" data-choice="PEOPLE">💸 VOLK BETAALT (${inc.peopleSips} ${pUnit})</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="INCIDENT_CHOICE" data-choice="SELF">💳 EIGEN ZAK (${inc.selfSips} ${sUnit})</button></div>`;
       }
       return `<div class="card" style="display:grid; grid-template-columns:1fr; gap:12px;"><button type="button" class="sk-btn sk-btn-AGGRESSION" data-sk-click="INCIDENT_CHOICE" data-choice="REVENGE">⚡ WRAAK (${inc.revengeBaseSips} slokken)</button><button type="button" class="sk-btn sk-btn-POLITICS" data-sk-click="INCIDENT_CHOICE" data-choice="MERCY">🕊️ GENADE</button></div>`;
     }
@@ -2084,20 +2090,36 @@
         </div>`;
     }
 
-    // 5. INCIDENT (Payback / Betrayal — Comic Banner + 2 Contrasting Choice Cards)
+    // 5. INCIDENT (Payback / Betrayal / Staatsschuld — Comic Banner + 2 Contrasting Choice Cards)
     else if (state.phase === 'incident' && state.currentIncident) {
       const inc = state.currentIncident;
-      const incSig = `INC-${state.monarchIndex}-${state.eventStep}-${inc.type}-${inc.targetId}`;
+      const incSig = `INC-${state.monarchIndex}-${state.eventStep}-${inc.type}-${inc.targetId || inc.monarchId || 'SD'}`;
       const enterClass = lastPlotEnterSig !== incSig ? 'sk-screen-enter' : '';
       lastPlotEnterSig = incSig;
 
       const isBetrayal = inc.type === 'BETRAYAL';
-      const bannerArt = isBetrayal ? '/img/events/event_blood_deal.jpg' : '/img/events/event_payback.jpg';
-      const bannerKicker = isBetrayal ? '💔 ONVERWACHT INCIDENT' : '⚡ ONVERWACHT INCIDENT';
-      const bannerTitle = isBetrayal ? 'Vertrouwensbreuk' : 'Openstaande Rekening';
+      const isStateDebt = inc.type === 'STATE_DEBT';
+      const mNameInc = inc.monarchName || state.activeMonarch?.name || 'De Skinnamarink';
+      const pUnit = inc.peopleSips === 1 ? 'slok' : 'slokken';
+      const sUnit = inc.selfSips === 1 ? 'slok' : 'slokken';
+
+      const bannerArt = isBetrayal
+        ? '/img/events/event_blood_deal.jpg'
+        : isStateDebt
+          ? '/img/events/event_state_debt.jpg'
+          : '/img/events/event_payback.jpg';
+      const bannerFallback = isStateDebt ? ` onerror="this.onerror=null;this.src='/img/events/event_all_or_nothing.jpg'"` : '';
+      const bannerKicker = isBetrayal
+        ? '💔 ONVERWACHT INCIDENT'
+        : isStateDebt
+          ? '💸 ONVERWACHT INCIDENT'
+          : '⚡ ONVERWACHT INCIDENT';
+      const bannerTitle = isBetrayal ? 'Vertrouwensbreuk' : isStateDebt ? 'Staatsschuld' : 'Openstaande Rekening';
       const bannerSub = isBetrayal
         ? `Je hebt een heilige alliantie met ${inc.targetName}. Blijf je loyaal of pleeg je verraad?`
-        : `${inc.targetName} heeft jou eerder ${inc.totalDebt} slokken aangesmeerd. Tijd voor wraak of genade?`;
+        : isStateDebt
+          ? `${mNameInc} is te vaak naar de stripclub geweest en heeft een flinke staatsschuld opgebouwd!`
+          : `${inc.targetName} heeft jou eerder ${inc.totalDebt} slokken aangesmeerd. Tijd voor wraak of genade?`;
 
       const leftOpt = isBetrayal
         ? {
@@ -2106,12 +2128,19 @@
             title: '🗡️ Pleeg Verraad',
             desc: `Verscheur het bondgenootschap! ${inc.targetName} drinkt direct 3 strafslokken — maar jij wordt De Judas.`
           }
-        : {
-            choice: 'REVENGE',
-            badge: 'AFREKENING',
-            title: `⚡ Neem Wraak (${inc.revengeBaseSips} slokken)`,
-            desc: `Laat ${inc.targetName} direct ${inc.revengeBaseSips} strafslokken drinken en vereffen de openstaande schuld.`
-          };
+        : isStateDebt
+          ? {
+              choice: 'PEOPLE',
+              badge: 'OP HET VOLK',
+              title: `💸 Laat het Volk betalen (${inc.peopleSips} ${pUnit})`,
+              desc: `Iedereen behalve ${mNameInc} drinkt ${inc.peopleSips} ${pUnit} om de schatkist weer te vullen.`
+            }
+          : {
+              choice: 'REVENGE',
+              badge: 'AFREKENING',
+              title: `⚡ Neem Wraak (${inc.revengeBaseSips} slokken)`,
+              desc: `Laat ${inc.targetName} direct ${inc.revengeBaseSips} strafslokken drinken en vereffen de openstaande schuld.`
+            };
 
       const rightOpt = isBetrayal
         ? {
@@ -2120,12 +2149,19 @@
             title: '🤝 Blijf Loyaal',
             desc: `Het vredesverdrag met ${inc.targetName} blijft heilig en jullie beschermen elkaar.`
           }
-        : {
-            choice: 'MERCY',
-            badge: 'GENADE',
-            title: '🕊️ Toon Genade',
-            desc: `Scheld de openstaande rekening van ${inc.totalDebt} slokken kwijt en spaar ${inc.targetName}.`
-          };
+        : isStateDebt
+          ? {
+              choice: 'SELF',
+              badge: 'EIGEN ZAK',
+              title: `💳 Uit eigen zak betalen (${inc.selfSips} ${sUnit})`,
+              desc: `${mNameInc} lost de staatsschuld zelf in en drinkt ${inc.selfSips} ${sUnit}. De rest van de tafel blijft droog!`
+            }
+          : {
+              choice: 'MERCY',
+              badge: 'GENADE',
+              title: '🕊️ Toon Genade',
+              desc: `Scheld de openstaande rekening van ${inc.totalDebt} slokken kwijt en spaar ${inc.targetName}.`
+            };
 
       const renderIncidentCard = (opt, category) => {
         const isResolved = Boolean(inc.resolved);
@@ -2150,9 +2186,11 @@
         return `<div class="sk-draft-card sk-draft-${category} ${stateClass}" style="cursor:default;">${inner}</div>`;
       };
 
+      const contBtnLabel = isStateDebt ? '✅ Slokken gedronken → Volgend Event' : 'Volgend Event →';
+
       bodyHtml = `
         <div class="sk-hero sk-hero-illustrated sk-hero-AGGRESSION ${enterClass}">
-          <img src="${bannerArt}" alt="${esc(bannerTitle)}" class="sk-hero-art-bg" />
+          <img src="${bannerArt}" alt="${esc(bannerTitle)}" class="sk-hero-art-bg"${bannerFallback} />
           <div class="sk-hero-copy">
             <div class="sk-pill sk-pill-gold sk-hero-kicker">${bannerKicker}</div>
             <h2>${esc(bannerTitle)}</h2>
@@ -2175,7 +2213,7 @@
                 <div class="sk-throne-action">
                   ${
                     state.canControl && !displayOnly
-                      ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="INCIDENT_CONT">Volgend Event →</button>`
+                      ? `<button type="button" class="sk-btn sk-btn-GENERAL" data-sk-click="INCIDENT_CONT">${contBtnLabel}</button>`
                       : `<div class="sk-throne-wait-pill">👑 ${esc(state.activeMonarch?.name)} gaat verder op de telefoon...</div>`
                   }
                 </div>`

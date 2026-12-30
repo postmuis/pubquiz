@@ -217,6 +217,8 @@ const INTENSITY_MOD = {
   heavy: 1
 };
 
+const STATE_DEBT_VIP_NAMES = new Set(['bengt', 'martijn', 'rik']);
+
 class SkinnamaEngine {
   constructor({ players, screenMode = 'livingroom', randomOrder = true, intensity = 'normal', onStateChange }) {
     this.screenMode = screenMode === 'pub' ? 'pub' : 'livingroom';
@@ -262,10 +264,12 @@ class SkinnamaEngine {
     this.drinksReceived = new Map();
     this.loserDrinksReceived = new Map();
     this.drinksGiven = new Map();
+    this.playerProfiles = new Map();
     this.players.forEach((p) => {
       this.drinksReceived.set(p.id, 0);
       this.loserDrinksReceived.set(p.id, 0);
       this.drinksGiven.set(p.id, 0);
+      this.playerProfiles.set(p.id, { stateDebtChoices: [] });
     });
 
     // Cooldowns & tracking
@@ -435,6 +439,42 @@ class SkinnamaEngine {
 
   getRebelPower(rebelIds) {
     return (rebelIds || []).reduce((sum, id) => sum + (this.isJudas(id) ? 2 : 1), 0);
+  }
+
+  getPlayerProfile(playerId) {
+    if (!this.playerProfiles.has(playerId)) {
+      this.playerProfiles.set(playerId, { stateDebtChoices: [] });
+    }
+    return this.playerProfiles.get(playerId);
+  }
+
+  getStateDebtChance(playerId) {
+    const p = this.getPlayer(playerId);
+    const norm = String(p?.name || '').trim().toLowerCase();
+    return STATE_DEBT_VIP_NAMES.has(norm) ? 0.15 : 0.08;
+  }
+
+  launchStateDebtIncident() {
+    const selfSips = this.scaleSips(3); // light: 2, normal: 3, heavy: 4
+    const peopleSips = this.scaleSips(2); // light: 1, normal: 2, heavy: 3
+    const monarch = this.getPlayer(this.activeMonarchId);
+    const monarchName = monarch?.name || 'De Skinnamarink';
+    this.currentIncident = {
+      type: 'STATE_DEBT',
+      monarchId: this.activeMonarchId,
+      monarchName,
+      selfSips,
+      peopleSips
+    };
+    this.phase = 'incident';
+    this.schedulePlotAlert({
+      alertType: 'INCIDENT',
+      suspenseTitle: '💸 ALARM IN DE SCHATKIST!',
+      suspenseSubtitle: `${monarchName} is te vaak naar de stripclub geweest...`,
+      badge: '💸 STAATSSCHULD!',
+      headline: 'DE SCHATKIST IS LEEG!',
+      sub: 'Uit eigen zak betalen of het volk laten opdraaien?'
+    });
   }
 
   isLoserMultiplierApplied(targetId, giverId = this.activeMonarchId) {
@@ -1188,7 +1228,17 @@ class SkinnamaEngine {
         }
       }
 
-      // 3. Payback incident if someone owes monarch >= 3 unsettled sips
+      // 3. Staatsschuld: rare mid-round incident after Event 3 (8% standard, 15% for Bengt/Martijn/Rik)
+      if (this.eventStep === 3) {
+        const chance = this.getStateDebtChance(this.activeMonarchId);
+        if (Math.random() < chance) {
+          this.roundStats.incidentUsedThisRound = true;
+          this.launchStateDebtIncident();
+          return;
+        }
+      }
+
+      // 4. Payback incident if someone owes monarch >= 3 unsettled sips
       const debtCandidates = this.getPaybackDebtCandidates(this.activeMonarchId);
       if (debtCandidates.length > 0) {
         const top = debtCandidates.sort((a, b) => b.totalDebt - a.totalDebt)[0];
@@ -1515,6 +1565,48 @@ class SkinnamaEngine {
               calloutCategory: 'POLITICS',
               calloutMain: '🤝 LOYAAL GEBLEVEN!',
               calloutSub: `Het vredesverdrag met ${this.currentIncident.targetName} blijft intact. Geen strafslokken!`
+            };
+          }
+          return { changed: true };
+        }
+
+        if (this.currentIncident.type === 'STATE_DEBT') {
+          const profile = this.getPlayerProfile(this.activeMonarchId);
+          if (action.choice === 'PEOPLE') {
+            profile.stateDebtChoices.push('PEOPLE');
+            const others = this.players.filter((p) => p.id !== this.activeMonarchId);
+            others.forEach((p) => {
+              const loverId = this.getLoverIdOf(p.id);
+              const loverInOthers = Boolean(loverId && others.some((o) => o.id === loverId));
+              this.recordDrinks(
+                this.activeMonarchId,
+                p.id,
+                this.currentIncident.peopleSips,
+                'STATE_DEBT_PEOPLE',
+                true,
+                { skipLoveShare: loverInOthers }
+              );
+            });
+            const unit = this.currentIncident.peopleSips === 1 ? 'slok' : 'slokken';
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'PEOPLE',
+              calloutCategory: 'AGGRESSION',
+              calloutMain: `💸 HET VOLK BETAALT! Iedereen (behalve ${this.currentIncident.monarchName}) drinkt ${this.currentIncident.peopleSips} ${unit}!`,
+              calloutSub: 'De staatsschuld is afgewenteld op de tafel (opgeslagen in spelersprofiel).'
+            };
+          } else {
+            profile.stateDebtChoices.push('SELF');
+            const paid = this.recordDrinks(null, this.activeMonarchId, this.currentIncident.selfSips, 'STATE_DEBT_SELF');
+            const unit = paid === 1 ? 'slok' : 'slokken';
+            this.currentIncident = {
+              ...this.currentIncident,
+              resolved: true,
+              chosen: 'SELF',
+              calloutCategory: 'POLITICS',
+              calloutMain: `💳 UIT EIGEN ZAK! ${this.currentIncident.monarchName} drinkt zelf ${paid} ${unit}!`,
+              calloutSub: 'De rest van de tafel blijft droog (opgeslagen in spelersprofiel).'
             };
           }
           return { changed: true };
@@ -2643,6 +2735,8 @@ class SkinnamaEngine {
             headline: 'VERRAAD IN HET KONINKRIJK!',
             sub: `Alliantie met ${this.currentIncident.targetName} in gevaar!`
           });
+        } else if (action.incidentType === 'STATE_DEBT') {
+          this.launchStateDebtIncident();
         } else {
           this.currentIncident = {
             type: 'PAYBACK',
@@ -2905,7 +2999,9 @@ class SkinnamaEngine {
           }
           const choice = this.currentIncident.type === 'BETRAYAL'
             ? (Math.random() < 0.5 ? 'BETRAY' : 'LOYAL')
-            : (Math.random() < 0.5 ? 'REVENGE' : 'MERCY');
+            : this.currentIncident.type === 'STATE_DEBT'
+              ? (Math.random() < 0.5 ? 'PEOPLE' : 'SELF')
+              : (Math.random() < 0.5 ? 'REVENGE' : 'MERCY');
           return this.handleAction(monarchActor, { type: 'RESOLVE_INCIDENT', choice });
         }
 
@@ -3485,6 +3581,12 @@ class SkinnamaEngine {
         : null,
       recapData: this.recapData,
       taxData: this.taxData,
+      playerProfiles: Object.fromEntries(
+        Array.from(this.playerProfiles.entries()).map(([id, prof]) => [
+          id,
+          { stateDebtChoices: [...(prof.stateDebtChoices || [])] }
+        ])
+      ),
       scoreboard,
       gameOverSummary: this.phase === 'game_over' ? this.computeGameOverSummary(scoreboard) : null,
       completedRoundsHistory: this.completedRoundsHistory

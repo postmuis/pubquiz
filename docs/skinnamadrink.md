@@ -52,7 +52,8 @@ Voor het volledige overzicht van alle 6 statussen en hun wisselwerkingen, zie he
   - **Mid-ronde Incidenten *(max 1× per bewind na Event 1, 2 of 3)*:** Starten met een karmozijnrode alarm-flits (`PLOT_ALERT`). Prioriteitsvolgorde:
     1. **🔥 Kansopstand (Crisis-incident):** Triggert bij $\ge 8$ uitgedeelde basisslokken (of **$\ge 6$** als de Monarch **`🗡️ Judas`** is). Medespelers (behalve bondgenoten) kunnen zich op hun telefoon aanmelden (+2 inzet-slokken; Judas betaalt **1** slok en telt als **2 rebellen**) voor revolutiekans $P = \min(1, \text{rebelPower} / N)$.
     2. **💔 Vertrouwensbreuk (De Verleiding):** Alleen bij een bestaande niet-verliefde alliantie uit een eerdere ronde, na Event 2 (50% kans) of Event 3 (100% als er nog geen incident was), wanneer de Skinnamarink agressief speelt (**HOOGMOED** actief, **≥1× Aanval met ≥3 uitgedeelde slokken**, of *Slokken Uitdelen* gekozen). Kiezen voor *Verraad* levert **`🗡️ Judas`** op; kiezen voor *Blijf Loyaal* geeft 50% kans op **`💘 Verliefd`**.
-    3. **⚡ Openstaande Rekening (Payback):** Triggert bij $\ge 3$ openstaande schuldslokken.
+    3. **💸 Staatsschuld:** Zeldzaam incident na Event 3 (**8% kans**; **15% kans** als *Bengt*, *Martijn* of *Rik* Skinnamarink is). De monarch kiest: *Volk laten betalen* (rood: iedereen behalve monarch drinkt `1 / 2 / 3` slokken) of *Uit eigen zak betalen* (blauw: monarch drinkt `2 / 3 / 4` slokken). Keuze wordt vastgelegd in `playerProfiles`.
+    4. **⚡ Openstaande Rekening (Payback):** Triggert bij $\ge 3$ openstaande schuldslokken.
   - **Interval-incidenten *(tussen 2 Skinnamarinks in, na De Courant)*:** Starten met een goud-amber overgangsflits (`alertType: 'INTERVAL'`):
     - **🍺 Kleine Speler Belasting:** 50% kans tussen rondes als er een slokkenverschil aan de bar is; de droogste speler haalt in (max. 4 slokken; als die *Verliefd* is toont het scherm direct de partner-preview).
   - **Verhaal-incidenten *(zeldzaam, max 1× per sessie, hoogste prioriteit)*:**
@@ -88,7 +89,7 @@ Voor het gericht testen van events, incidenten en statussen zonder op toeval te 
   - **📱 Speler-view:** live, klikbare telefoon-preview met **speler-selector dropdown** om elke speler individueel te testen.
   - **🛠️ Test-paneel:** zwevende overlay over de identieke 16:9 weergave met:
     - **Events-dropdown (16 events)** + **▶ Start Event** (incl. automatische test-schuld voor *Wraak / Payback*).
-    - **Incidenten-dropdown** (*Mid-ronde:* Payback, Verraad, Kansopstand; *Interval:* Belasting; *Verhaal:* Barferdie, Verliefd) + **▶ Start Incident**.
+    - **Incidenten-dropdown** (*Mid-ronde:* Payback, Verraad, Staatsschuld, Kansopstand; *Interval:* Belasting; *Verhaal:* Barferdie, Verliefd) + **▶ Start Incident**.
     - **Status-selector (per speler of duo)** voor `🗡️ Judas`, `🎯 Loser (2×)`, `🤮 Barferdie`, `🤝 Alliantie (duo)`, `💘 Verliefd (duo)` en `🔥 HOOGMOED (Monarch)` + **⚡ Toggle Status** (toont actieve status-iconen achter elke naam en blijft open voor snelle combinaties).
     - **🃏 Keuzescherm**, **🗞️ De Courant**, **🏆 Eindscherm** en **🤖 Laat bots spelen / doorklikken**.
 
